@@ -193,12 +193,12 @@ public partial class MainForm
         bool all = _btnAllPairLists is { Visible: true } && _btnAllResultLists is not null;
         int allW = all ? Math.Max(_btnAllPairLists!.PreferredSize.Width, 64) : 0;
         int flowLeft = pad + labelW, flowW = _grpLists.ClientSize.Width - flowLeft - pad - (all ? allW + 4 : 0);
-        _lblPairLists.SetBounds(pad, top, labelW, _lblPairLists.Height);
+        _lblPairLists.SetBounds(pad, top, labelW, Math.Min(_lblPairLists.Height, _flowPairLists.Height));
         _flowPairLists.SetBounds(flowLeft, top, flowW, _flowPairLists.Height);
         FitFlow(_flowPairLists);
         _flowResultLists.SetBounds(flowLeft, _flowPairLists.Bottom + 2, flowW, _flowResultLists.Height);
         FitFlow(_flowResultLists);
-        _lblResultLists.SetBounds(pad, _flowResultLists.Top, labelW, _lblResultLists.Height);
+        _lblResultLists.SetBounds(pad, _flowResultLists.Top, labelW, Math.Min(_lblResultLists.Height, _flowResultLists.Height));
         if (all)
         {
             int x = _grpLists.ClientSize.Width - pad - allW;
@@ -211,14 +211,18 @@ public partial class MainForm
             // Hakem kısayolları (kategori başına) eşleştirme ve sonuç satırları gibi; altında pencereyi açan düğmeler.
             _flowArbiter.SetBounds(flowLeft, _flowResultLists.Bottom + 2, flowW, _flowArbiter.Height);
             FitFlow(_flowArbiter);
-            _lblArbiter.SetBounds(pad, _flowArbiter.Top, labelW, _lblArbiter.Height);
+            _lblArbiter.SetBounds(pad, _flowArbiter.Top, labelW, Math.Min(_lblArbiter.Height, _flowArbiter.Height));
             if (all && _btnAllArbiter is { Visible: true })
                 _btnAllArbiter.SetBounds(_grpLists.ClientSize.Width - pad - allW, _flowArbiter.Top + 2, allW, _btnAllArbiter.PreferredSize.Height);
             _btnArbiter.Location = new Point(flowLeft + 2, _flowArbiter.Bottom + 4);
             if (_btnIncidents is not null) _btnIncidents.Location = new Point(_btnArbiter.Right + 6, _btnArbiter.Top);
             bottom = _btnArbiter.Bottom + 2;
         }
-        _grpLists.Height = bottom + _quickPadBottom;
+        int height = bottom + _quickPadBottom;
+        if (_grpLists.Height == height) return;
+        _grpLists.Height = height;
+        // Kategoriler yüklenince grup uzar: altındaki durum satırı ve işlem kaydı da yeniden yerleşsin (üst üste binmesin).
+        if (!_inRelayout && IsHandleCreated) BeginInvoke(RelayoutLeft);
     }
 
     // ================= Liste baskısı =================

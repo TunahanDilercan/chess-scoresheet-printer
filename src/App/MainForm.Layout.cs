@@ -34,10 +34,13 @@ public partial class MainForm
     }
 
     /// <summary>Düğme alanlarını içeriğe göre boyutlandırıp sol sütunu yeniden dizer.</summary>
+    private bool _inRelayout;
+
     private void RelayoutLeft()
     {
         if (!_layoutReady) return;
         SuspendLayout();
+        _inRelayout = true;
         try
         {
             // --- chess-results grubu: kategori → tur → gelişmiş bağlantı ---
@@ -95,7 +98,7 @@ public partial class MainForm
             }
             FitLog();
         }
-        finally { ResumeLayout(true); }
+        finally { _inRelayout = false; ResumeLayout(true); }
     }
 
     /// <summary>
