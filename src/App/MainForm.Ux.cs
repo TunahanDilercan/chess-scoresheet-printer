@@ -50,11 +50,11 @@ public partial class MainForm
 
         // Yazdır düğmesinin altında ince yazıcı satırı: hangi yazıcıya basılacağı her an görünür, tıklayınca ayarlar.
         btnPrint.Height -= UiScale.Px(28);
-        int queueW = UiScale.Px(128), rowH = UiScale.Px(24);
+        int queueW = UiScale.Px(128), stopW = UiScale.Px(82), rowH = UiScale.Px(24);
         _btnPrinter = new Button
         {
             Location = new Point(btnPrint.Left, btnPrint.Bottom + 4),
-            Size = new Size(btnPrint.Width - queueW - 4, rowH),
+            Size = new Size(btnPrint.Width - queueW - stopW - 8, rowH),
             Anchor = btnPrint.Anchor,
             BackColor = Color.White,
             ForeColor = Color.FromArgb(60, 60, 60),
@@ -64,9 +64,14 @@ public partial class MainForm
         };
         StyleButton(_btnPrinter);
         Icons.Set(_btnPrinter, Ico.Print);
-        _btnPrinter.Click += (_, _) => OpenPrinterSettings();
+        _btnPrinter.Click += (_, _) => OpenSystemPrinterDialog();
+        _btnPrinter.AccessibleName = "Yazıcı seç ve tercihler";
+        var printerMenu = new ContextMenuStrip();
+        Icons.SetItem(printerMenu.Items.Add("Ayrıntılı yazıcı ayarları… (tepsi, doğrudan yazdır, çoklu yazıcı)", null, (_, _) => OpenPrinterSettings()), Ico.Settings);
+        _btnPrinter.ContextMenuStrip = printerMenu;
         grpPairings.Controls.Add(_btnPrinter);
-        new ToolTip().SetToolTip(_btnPrinter, "Yazıcı ayarları: hedef yazıcı, kağıt kaynağı, kopya, yazıcı tercihleri (sessiz mod), doğrudan yazdır.");
+        new ToolTip().SetToolTip(_btnPrinter, "Windows yazıcı penceresini açar: yazıcı, kopya ve \"Tercihler\" (sessiz mod, renkli / siyah-beyaz). " +
+                                              "Seçimler kaydedilir. Tepsi, doğrudan yazdır ve çoklu yazıcı: sağ tık ya da Ayarlar → Yazıcı.");
 
         // Yanında yazdırma sırası: bekleyen/takılan işler tek tıkla görülsün (Ctrl+Q).
         _btnQueue = new Button
@@ -83,6 +88,24 @@ public partial class MainForm
         Icons.Set(_btnQueue, Ico.ListLines);
         _btnQueue.Click += (_, _) => OpenPrintQueue();
         grpPairings.Controls.Add(_btnQueue);
+
+        // Yazdırmayı durdur: programın gönderdiği, henüz basılmamış işleri yazdırma sırasından siler.
+        _btnStopPrint = new Button
+        {
+            Text = "Durdur",
+            Location = new Point(_btnQueue.Right + 4, _btnPrinter.Top),
+            Size = new Size(stopW, rowH),
+            Anchor = btnPrint.Anchor & ~AnchorStyles.Left | AnchorStyles.Right,
+            BackColor = Color.White,
+            ForeColor = Color.FromArgb(160, 50, 50),
+            Font = new Font("Segoe UI", 8.75f),
+            AccessibleName = "Yazdırmayı durdur"
+        };
+        StyleButton(_btnStopPrint);
+        Icons.Set(_btnStopPrint, Ico.Close);
+        _btnStopPrint.Click += (_, _) => StopPrinting();
+        grpPairings.Controls.Add(_btnStopPrint);
+        new ToolTip().SetToolTip(_btnStopPrint, "Bu programın gönderdiği ve henüz basılmamış yazdırma işlerini iptal eder (başka programların işlerine dokunmaz).");
         new ToolTip().SetToolTip(_btnQueue, "Hedef yazıcının yazdırma sırasını açar: bekleyen, takılan ya da hatalı işleri görün, iptal edin (Ctrl+Q).");
 
         foreach (var item in _gridListMenu.Items.OfType<ToolStripMenuItem>())
@@ -90,7 +113,38 @@ public partial class MainForm
         _listTip.SetToolTip(_btnGridList!, "Listede görünen kategori ve turun eşleştirme (Ctrl+E) ya da sonuç (Ctrl+R) listesini A4 bas.");
     }
 
-    private Button? _btnPrinter, _btnQueue;
+    private Button? _btnPrinter, _btnQueue, _btnStopPrint;
+
+    /// <summary>Programın gönderdiği, yazdırma sırasında bekleyen işleri siler.</summary>
+    private void StopPrinting()
+    {
+        var (n, problem) = Overlay.PrintJobs.CancelPending();
+        if (problem is not null) Log("Uyarı: yazdırma durdurulurken: " + problem);
+        SetStatus(n > 0 ? $"■ Yazdırma durduruldu: bekleyen {n} iş iptal edildi."
+                        : problem is null ? "Bekleyen yazdırma işi yok (gönderilenler basılmış ya da sıradan çıkmış)." : "Yazdırma durdurulamadı: " + problem,
+                  ok: problem is null);
+        if (n > 0) Log($"Yazdırma durduruldu: {n} iş yazdırma sırasından silindi.");
+    }
+
+    /// <summary>
+    /// Ana ekrandaki yazıcı satırı: ara pencere olmadan doğrudan Windows yazıcı penceresi (yazıcı, kopya, "Tercihler").
+    /// Seçilen yazıcı, kopya ve sürücü tercihleri (sessiz mod, renk) kaydedilir ve sonraki baskılarda uygulanır.
+    /// </summary>
+    private void OpenSystemPrinterDialog()
+    {
+        using var doc = new System.Drawing.Printing.PrintDocument();
+        Overlay.PrintRouter.ApplyTarget(doc);
+        using var pd = new PrintDialog { Document = doc, UseEXDialog = true, AllowSomePages = false, AllowPrintToFile = false, AllowSelection = false };
+        if (pd.ShowDialog(this) != DialogResult.OK) return;
+        var name = doc.PrinterSettings.PrinterName;
+        _config.Printing.PrinterName = string.Equals(name, Overlay.PrintRouter.DefaultPrinter(), StringComparison.OrdinalIgnoreCase) ? null : name;
+        _config.Printing.Copies = Math.Clamp((int)doc.PrinterSettings.Copies, 1, 20);
+        if (Overlay.PrinterPreferences.Capture(doc.PrinterSettings) is { } devmode) _config.Printing.DevModes[name] = devmode;
+        SaveConfig();
+        Overlay.PrintRouter.Config = _config.Printing;
+        UpdatePrintButtonsForSilent();
+        SetStatus($"Yazıcı: {name}" + (_config.Printing.Copies > 1 ? $" • {_config.Printing.Copies} kopya" : "") + " — tercihler kaydedildi.", ok: true);
+    }
 
     /// <summary>Hedef yazıcının Windows yazdırma sırası penceresi (bekleyen işler).</summary>
     private void OpenPrintQueue()

@@ -48,7 +48,6 @@ public class AppScanTests
         ("Ceza / itiraz kayıtları…", "*Ceza*"),
         ("Düzenle", "Turnuva Bilgisini*"),
         ("Hariç Tut", "Hariç Tut*"),
-        ("*değiştir", "*Yazıcı*"),
     };
 
     [Fact]

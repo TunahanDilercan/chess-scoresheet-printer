@@ -60,6 +60,27 @@ public static class PrinterPreferences
         }
     }
 
+    /// <summary>Belgedeki sürücü ayarlarını (Windows yazıcı penceresinde seçilenler) kaydedilecek biçimde (base64) verir.</summary>
+    public static string? Capture(System.Drawing.Printing.PrinterSettings ps)
+    {
+        IntPtr h = IntPtr.Zero;
+        try
+        {
+            h = ps.GetHdevmode();
+            var p = GlobalLock(h);
+            try
+            {
+                int size = (int)GlobalSize(h);
+                var bytes = new byte[size];
+                Marshal.Copy(p, bytes, 0, size);
+                return Convert.ToBase64String(bytes);
+            }
+            finally { GlobalUnlock(h); }
+        }
+        catch { return null; }
+        finally { if (h != IntPtr.Zero) GlobalFree(h); }
+    }
+
     /// <summary>Kayıtlı ayarları belgeye uygular (yazıcı adı aynıysa). Sonra kağıt/yön program tarafından ayarlanır.</summary>
     public static void Apply(PrintDocument doc, string? savedBase64)
     {
