@@ -19,7 +19,7 @@ namespace NotasyonOtomasyonu.AppTests;
 public class SiteImagesTests
 {
     private const string Event = "Örnek Satranç Turnuvası 2026";
-    private const string Category = "12 Yaş Açık";
+    private const string Category = "Açık";
 
     private static Player P(int sno, string name, int? elo, string club) => new(sno, name, null, elo, null, club, club.ToUpper(new System.Globalization.CultureInfo("tr-TR")));
 
@@ -59,6 +59,7 @@ public class SiteImagesTests
             TableCard(poster, Path.Combine(dir, "sample-table-card.jpg"));
             Signs(poster, dir);
             Lists(dir);
+            SettingsRegion(Path.Combine(dir, "settings-region.png"));
         }
         finally { try { Directory.Delete(work, true); } catch { } }
     }
@@ -103,9 +104,40 @@ public class SiteImagesTests
     // ---------------- Kategori masa kartı (A4 yatay, afişli)
     private static void TableCard(string poster, string outPath)
     {
-        using var p = new CardPrinter(new[] { new CardSpec("12 YAŞ AÇIK", ColorTranslator.FromHtml("#1565C0"), 1) }, poster, Event,
+        using var p = new CardPrinter(new[] { new CardSpec("AÇIK", ColorTranslator.FromHtml("#1565C0"), 1) }, poster, Event,
                                       landscape: true, branding: CardBranding.None);
         SavePage(p, 0, 110, outPath, ImageFormat.Jpeg);
+    }
+
+    // ---------------- Ayarlar → Bölge: il seçimi (rehber için)
+    private static void SettingsRegion(string outPath)
+    {
+        Exception? error = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                var cfg = new AppConfig();
+                cfg.Online.Province = "Isparta";
+                using var f = new SettingsForm(cfg, _ => { }, _ => { })
+                {
+                    StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000), ShowInTaskbar = false
+                };
+                f.Show();
+                var tabs = f.Controls.OfType<TabControl>().First();
+                tabs.SelectedTab = tabs.TabPages.Cast<TabPage>().First(tp => tp.Text == "Bölge");
+                for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(25); }
+                using var bmp = new Bitmap(f.Width, f.Height);
+                f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                bmp.Save(outPath, ImageFormat.Png);
+                f.Close();
+            }
+            catch (Exception ex) { error = ex; }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        if (error is not null) throw new Exception("Ayarlar görüntüsü alınamadı", error);
     }
 
     // ---------------- Salon levhası (oklu) ve yasak levhası

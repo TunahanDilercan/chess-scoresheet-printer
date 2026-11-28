@@ -110,21 +110,31 @@
   .split { display: grid; gap: 32px; align-items: center; }
   @media (min-width: 860px) { .split { grid-template-columns: 6fr 5fr; } }
   .split .paper { width: 100%; max-width: 560px; justify-self: center; }
+  .guide { display: grid; gap: 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 26px; }
+  @media (max-width: 860px) { .guide { grid-template-columns: 1fr; } }
+  .guide .card h3 { font-size: 18px; margin-bottom: 8px; }
+  .guide ol { margin: 0 0 12px; padding-left: 20px; color: var(--muted); font-size: 15px; }
+  .guide ol li { margin-bottom: 6px; }
+  .guide ol b { color: var(--text); }
+  .guide img { display: block; width: 100%; border: 1px solid var(--line); border-radius: 8px; }
   ul.points { margin: 0; padding: 0; list-style: none; }
   ul.points li { position: relative; padding-left: 26px; margin-bottom: 12px; }
   ul.points li::before { content: ""; position: absolute; left: 0; top: .55em; width: 12px; height: 12px; border-radius: 3px; background: var(--brand); }
 
   /* Örnek çıktılar: tek ekranda galeri */
-  .gallery { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
-  .gallery figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; }
+  .gallery { display: grid; gap: 20px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 960px) { .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 600px) { .gallery { grid-template-columns: 1fr; } }
+  .gallery figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
   .gallery figure.wide { grid-column: span 2; }
-  @media (max-width: 720px) { .gallery figure.wide { grid-column: auto; } }
-  .gallery button { all: unset; cursor: zoom-in; display: flex; align-items: center; justify-content: center; height: 340px;
-                    background: #fff; border-radius: 6px; border: 1px solid var(--line); padding: 10px; box-sizing: border-box; }
-  .gallery figure.wide button { height: auto; min-height: 200px; }
-  .gallery button img { display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
-  .gallery figure.wide button img { width: 100%; max-height: none; }
-  .gallery figcaption { font-size: 14px; margin-top: 10px; }
+  @media (max-width: 600px) { .gallery figure.wide { grid-column: auto; } }
+  /* görsel kartın üst kısmını kenardan kenara kaplar (boşluksuz); tamamı tıklayınca açılır */
+  .gallery button { all: unset; cursor: zoom-in; display: block; width: 100%; aspect-ratio: 4 / 3; background: #fff;
+                    border-bottom: 1px solid var(--line); box-sizing: border-box; overflow: hidden; }
+  .gallery figure.wide button { aspect-ratio: auto; height: 100%; min-height: 0; flex: 1; display: flex; align-items: center; }
+  .gallery button img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+  .gallery figure.wide button img { height: auto; object-fit: contain; }
+  .gallery figcaption { font-size: 14px; padding: 12px 16px 14px; }
   .gallery figcaption b { display: block; font-size: 15px; }
   .gallery figcaption span { color: var(--muted); }
   dialog { border: 0; padding: 0; background: transparent; max-width: min(96vw, 1100px); max-height: 94vh; }
@@ -153,7 +163,7 @@
     <nav aria-label="Sayfa">
       <a class="sec" href="#ozellikler">Özellikler</a>
       <a class="sec" href="#ornekler">Örnek çıktılar</a>
-      <a class="sec" href="#kurulum">Kurulum</a>
+      <a class="sec" href="#kurulum">Kurulum ve ayarlar</a>
       <span class="sep" aria-hidden="true"></span>
       <a class="icon-link" href="https://github.com/TunahanDilercan/chess-scoresheet-printer" title="GitHub" aria-label="GitHub'da kaynak kod">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a10.9 10.9 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.68.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
@@ -228,7 +238,7 @@
         <figcaption><b>Masa isimliği</b><span>190 mm genişlik; üstte şerit oranında kırpılmış afiş, UKD ve ELO kutuları.</span></figcaption>
       </figure>
       <figure>
-        <button type="button" data-full="images/sample-table-card.jpg" aria-label="Kategori masa kartını büyüt"><img src="images/sample-table-card.jpg" width="1286" height="909" loading="lazy" alt="Kategori masa kartı: turnuva afişi ve 12 YAŞ AÇIK yazısı"></button>
+        <button type="button" data-full="images/sample-table-card.jpg" aria-label="Kategori masa kartını büyüt"><img src="images/sample-table-card.jpg" width="1286" height="909" loading="lazy" alt="Kategori masa kartı: turnuva afişi ve AÇIK yazısı"></button>
         <figcaption><b>Kategori masa kartı</b><span>A4 yatay; afiş ve büyük kategori adı.</span></figcaption>
       </figure>
       <figure>
@@ -255,7 +265,7 @@
   </section>
 
   <section id="kurulum">
-    <h2>Kurulum</h2>
+    <h2>Kurulum ve ilk ayarlar</h2>
     <ol class="steps">
       <li><b>Windows için indir</b> düğmesiyle kurulum dosyasını indirin.</li>
       <li>Dosyayı açın. Program kurulur; masaüstüne ve Başlat menüsüne <i>Notasyon Yazdırıcı</i> kısayolu eklenir.</li>
@@ -263,6 +273,28 @@
     </ol>
     <div class="note">
       Program imzasız olduğu için Windows ilk açılışta <b>"Bilgisayarınız korundu"</b> uyarısı gösterebilir. Devam etmek için <b>Ek bilgi</b>, ardından <b>Yine de çalıştır</b> seçeneğine tıklayın.
+    </div>
+
+    <div class="guide">
+      <div class="card" id="il-secimi">
+        <h3>İlinizi seçin</h3>
+        <ol>
+          <li><b>Ayarlar → Bölge</b> sekmesini açın.</li>
+          <li><b>Varsayılan il</b> listesinden ilinizi seçip <b>Kaydet</b>'e basın.</li>
+          <li>Program açılınca bu ildeki en güncel turnuva kendiliğinden yüklenir; yönerge ve tutanaklarda ilin TSF sitesindeki bilgiler kullanılır.</li>
+        </ol>
+        <img src="images/settings-region.png" width="496" height="230" loading="lazy" alt="Ayarlar penceresi, Bölge sekmesi: Varsayılan il olarak Isparta seçili">
+      </div>
+      <div class="card" id="sablon">
+        <h3>Şablonu kendi kâğıdınıza göre düzenleyin</h3>
+        <ol>
+          <li><b>Ayarlar → Şablonlar → Hazır kağıt şablonları (ekle / düzenle)…</b> penceresini açın.</li>
+          <li>Kullandığınız kâğıda en yakın şablonu seçip <b>Düzenle…</b> deyin ya da <b>Çoğalt</b> ile kopyasını alın.</li>
+          <li>İsterseniz <b>Arka plan görseli yükle…</b> ile kendi kâğıdınızın taramasını ekleyin; turnuva adı, oyuncu adları, tur ve masa kutularını sürükleyip yerleştirin, puntoyu ayarlayın.</li>
+          <li><b>Hizalama testi</b> ile boş kâğıda deneme basın. Yazılar biraz kayıksa <b>Ayarlar → Notasyon → Yazıcı hizalama (mm)</b> ile düzeltin; şablonu yeniden çizmeniz gerekmez.</li>
+        </ol>
+        <img src="images/template-designer-a5.png" width="742" height="687" loading="lazy" alt="Hazır kâğıt şablonu tasarımcısı: alanlar notasyon kâğıdının kutularına yerleştirilmiş">
+      </div>
     </div>
   </section>
 
