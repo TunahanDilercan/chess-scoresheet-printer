@@ -20,6 +20,7 @@ namespace NotasyonOtomasyonu.UiTests;
 /// Programın ayarları geçici bir klasörde tutulur (CSP_CONFIG_DIR); gerçek ayarlara dokunulmaz.
 /// Çalıştırmak: set CSP_UI_E2E=1 &amp; dotnet test tests\UiTests  (rapor: CSP_UI_OUT klasörü ya da %TEMP%\csp-ui-scan)
 /// </summary>
+[Collection("RealApp")]   // gerçek programı açan testler sırayla (paralel iki program birbirini bozar)
 public class AppScanTests
 {
     private readonly ITestOutputHelper _out;

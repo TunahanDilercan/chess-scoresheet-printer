@@ -12,6 +12,7 @@ namespace NotasyonOtomasyonu.UiTests;
 /// Gerçek programda (CSP_UI_E2E=1): pencere başlığı ve üst başlık "Notasyon Yazdırıcı", görev çubuğu simgesi
 /// ana pencerede ve alt pencerede programın simgesi, "Durdur" düğmesi görünür ve çalışır.
 /// </summary>
+[Collection("RealApp")]
 public class AppIdentityE2ETests
 {
     private readonly ITestOutputHelper _out;
