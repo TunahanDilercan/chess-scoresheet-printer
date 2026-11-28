@@ -271,13 +271,13 @@ public class AthleteSheetPrinterTests
     }
 
     [Fact]
-    public void Plate_WithoutPlateBanner_UsesPosterContained()
+    public void Plate_WithoutPlateBanner_UsesPosterFilled()
     {
         using var poster = Poster();
         var cfg = new AthleteCardConfig { Kind = AthleteCardConfig.Plate };
         using var card = Card(true, Sample, cfg, new AthleteImages(poster, null, null, null));
         Assert.True(IsRed(At(card, 95, 15)));            // ortada afiş
-        Assert.Equal(Color.White.ToArgb(), At(card, 10, 15).ToArgb());   // 16:9 afiş şeride sığdırıldı (yanlar boş)
+        Assert.True(IsRed(At(card, 10, 15)));            // 16:9 afiş şeridi kenardan kenara kaplar (yanlarda boşluk yok)
     }
 
     [Fact]

@@ -206,6 +206,23 @@ public sealed class AthleteSheetPrinter : IPagedOutput, IDisposable
     private static RectangleF PosterSource(Image img, int cropBottomPercent)
         => new(0, 0, img.Width, img.Height * (1 - Math.Clamp(cropBottomPercent, 0, 45) / 100f));
 
+    /// <summary>
+    /// "Kapla": kaynağın, hedef oranında ortadan kırpılmış bölümü. Görsel alanı kenardan kenara doldurur;
+    /// gerilmez ya da basılmaz, kenarlarda boşluk kalmaz (YouTube / X kapak görseli gibi).
+    /// </summary>
+    internal static RectangleF Cover(RectangleF src, float dstAspect)
+    {
+        if (src.Width <= 0 || src.Height <= 0 || dstAspect <= 0) return src;
+        float aspect = src.Width / src.Height;
+        if (aspect > dstAspect)
+        {
+            float w = src.Height * dstAspect;
+            return new RectangleF(src.X + (src.Width - w) / 2, src.Y, w, src.Height);
+        }
+        float h = src.Width / dstAspect;
+        return new RectangleF(src.X, src.Y + (src.Height - h) / 2, src.Width, h);
+    }
+
     /// <param name="categoryColor">Kategorinin rengi ("#RRGGBB"): çerçeve, çizgi ve kategori yazısı bu renkte; null = tek çerçeve rengi.</param>
     public static void DrawBadge(Graphics g, RectangleF r, Athlete a, AthleteCardConfig cfg, AthleteImages img, string? categoryColor = null)
     {
@@ -217,16 +234,16 @@ public sealed class AthleteSheetPrinter : IPagedOutput, IDisposable
         float inset = 0.6f * mm;
         var inner = RectangleF.Inflate(r, -inset, -inset);
 
-        // Afiş: üstte, iç çerçevenin kenarından kenarına; kırpılmaz (oran korunur), en çok kartın %42'si
+        // Afiş: üstte, iç çerçevenin kenarından kenarına (en çok kartın %42'si); daha uzun afiş yanlarda boşluk
+        // bırakmak yerine ortadan kırpılır.
         float top = inner.Y;
         if (img.Banner is { } banner)
         {
             var src = PosterSource(banner, cfg.CropBottomPercent);
             float aspect = src.Width / Math.Max(1, src.Height);
-            float w = inner.Width, h = w / aspect, cap = r.Height * 0.42f;
-            if (h > cap) { h = cap; w = h * aspect; }
-            var dst = new RectangleF(inner.X + (inner.Width - w) / 2, inner.Y, w, h);
-            g.DrawImage(banner, dst, src, GraphicsUnit.Pixel);
+            float h = Math.Min(inner.Width / aspect, r.Height * 0.42f);
+            var dst = new RectangleF(inner.X, inner.Y, inner.Width, h);
+            g.DrawImage(banner, dst, Cover(src, dst.Width / dst.Height), GraphicsUnit.Pixel);
             top = dst.Bottom;
         }
         else
@@ -313,30 +330,16 @@ public sealed class AthleteSheetPrinter : IPagedOutput, IDisposable
         var text = CardLayout.ParseColor(cfg.TextColor, Color.FromArgb(31, 56, 100));
         using (var white = new SolidBrush(Color.White)) g.FillRectangle(white, r);
 
-        // Üst şerit: isimlik görseli (yoksa afiş). Oranı şeride yakınsa şeridi kaplar, değilse sığdırılır.
+        // Üst şerit: isimlik görseli (yoksa afiş), şeridi kenardan kenara kaplar.
         float stripH = r.Height * PlateStripRatio;
         var strip = new RectangleF(r.X, r.Y, r.Width, stripH);
         var banner = img.PlateBanner ?? img.Banner;
         if (banner is not null)
         {
             var src = img.PlateBanner is null ? PosterSource(banner, cfg.CropBottomPercent) : new RectangleF(0, 0, banner.Width, banner.Height);
-            float aspect = src.Width / Math.Max(1, src.Height), slotAspect = strip.Width / strip.Height;
-            var state = g.Save();
-            g.SetClip(strip);
-            if (aspect / slotAspect is > 0.75f and < 1.35f)
-            {
-                // kapla: taşan kısım ortadan kırpılır
-                float scale = Math.Max(strip.Width / src.Width, strip.Height / src.Height);
-                float w = src.Width * scale, h = src.Height * scale;
-                g.DrawImage(banner, new RectangleF(strip.X + (strip.Width - w) / 2, strip.Y + (strip.Height - h) / 2, w, h), src, GraphicsUnit.Pixel);
-            }
-            else
-            {
-                float scale = Math.Min(strip.Width / src.Width, strip.Height / src.Height);
-                float w = src.Width * scale, h = src.Height * scale;
-                g.DrawImage(banner, new RectangleF(strip.X + (strip.Width - w) / 2, strip.Y + (strip.Height - h) / 2, w, h), src, GraphicsUnit.Pixel);
-            }
-            g.Restore(state);
+            float slotAspect = strip.Width / strip.Height;
+            // Şerit her zaman kenardan kenara dolar (kapak görseli gibi): oran uyuyorsa olduğu gibi, uymuyorsa ortadan kırpılarak.
+            g.DrawImage(banner, strip, Cover(src, slotAspect), GraphicsUnit.Pixel);
         }
         else
         {
