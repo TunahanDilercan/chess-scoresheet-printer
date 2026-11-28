@@ -18,6 +18,8 @@ public partial class MainForm
     private Label? _lblPairLists, _lblResultLists, _lblArbiter;
     private Button? _btnArbiter, _btnIncidents;
     private Button? _btnGridList;
+    private FlowLayoutPanel? _flowArbiter;
+    private Button? _btnAllArbiter;
     private readonly ContextMenuStrip _gridListMenu = new();
     private readonly ToolTip _listTip = new();
 
@@ -39,6 +41,7 @@ public partial class MainForm
         _flowPairLists = new FlowLayoutPanel { WrapContents = true, Location = new Point(92, 20), Size = new Size(grpQuick.Width - 102, 28) };
         _flowResultLists = new FlowLayoutPanel { WrapContents = true, Location = new Point(92, 50), Size = new Size(grpQuick.Width - 102, 28) };
         _lblArbiter = SmallLabel("Hakem");
+        _flowArbiter = new FlowLayoutPanel { WrapContents = true, Location = new Point(92, 80), Size = new Size(grpQuick.Width - 102, 28) };
         _btnArbiter = new Button { Text = "Hakem eşleştirme kağıtları…", AutoSize = true, BackColor = Color.White, Font = new Font("Segoe UI", 8.5f) };
         StyleButton(_btnArbiter);
         Icons.Set(_btnArbiter, Ico.ClipboardCheck);
@@ -50,7 +53,7 @@ public partial class MainForm
         Icons.Set(_btnIncidents, Ico.DocAlert);
         _btnIncidents.Click += (_, _) => OpenIncidents();
         _listTip.SetToolTip(_btnIncidents, "Turnuvada verilen cezalar ve yapılan itirazlar: Ceza Tutanağı, İtiraz Tutanağı ve Turnuva Sonu Raporu bunlarla dolar.");
-        _grpLists.Controls.AddRange(new Control[] { _lblPairLists, _flowPairLists, _lblResultLists, _flowResultLists, _lblArbiter, _btnArbiter, _btnIncidents });
+        _grpLists.Controls.AddRange(new Control[] { _lblPairLists, _flowPairLists, _lblResultLists, _flowResultLists, _lblArbiter, _flowArbiter, _btnArbiter, _btnIncidents });
         Controls.Add(_grpLists);
 
         // Sağdaki listenin altında: ekranda seçili kategori + tur için liste.
@@ -108,12 +111,22 @@ public partial class MainForm
         if (_grpLists is null || _flowPairLists is null || _flowResultLists is null) return;
         _flowPairLists.Controls.Clear();
         _flowResultLists.Controls.Clear();
+        _flowArbiter?.Controls.Clear();
         foreach (var c in cats)
         {
             _flowPairLists.Controls.Add(SmallButton("", c, async (_, _) => await PrintListsAsync(new[] { c }, results: false)));
             _flowResultLists.Controls.Add(SmallButton("", c, async (_, _) => await PrintListsAsync(new[] { c }, results: true)));
+            _flowArbiter?.Controls.Add(SmallButton("", c, async (_, _) => await PrintArbiterShortcutAsync(new[] { c })));
             UpdateListButtons(c);
         }
+        if (_btnAllArbiter is null && _grpLists is not null)
+        {
+            _btnAllArbiter = Icons.Set(SmallButton("Tümü", null, async (_, _) => await PrintArbiterShortcutAsync(CurrentCategories()), strong: true), Ico.Layers);
+            _btnAllArbiter.AccessibleName = "Tüm kategorilerin hakem eşleştirme kağıdı";
+            _listTip.SetToolTip(_btnAllArbiter, "Tüm kategorilerin hakem eşleştirme kağıdı — hakem kağıdı penceresindeki son tercihlerle (ceza formu, düzen, yazı boyu).");
+            _grpLists.Controls.Add(_btnAllArbiter);
+        }
+        if (_btnAllArbiter is not null) _btnAllArbiter.Visible = cats.Count > 1;
         // "Tümü" düğmeleri sağda ayrı sütunda (hızlı erişimdeki "Tüm Kategoriler" gibi); tek kategoride gerek yok.
         if (_btnAllPairLists is null)
         {
@@ -146,6 +159,15 @@ public partial class MainForm
                 ? $"{c.Name} — {pr}. tur eşleştirme listesini A4 bas (masa, oyuncular, puanlar)."
                 : $"{c.Name} — henüz eşleştirme yok.");
         }
+        if (_flowArbiter is not null)
+            foreach (var b in _flowArbiter.Controls.OfType<Button>().Where(x => x.Tag is CategoryRef k && k.Tnr == c.Tnr))
+            {
+                b.Text = !known ? $"{name} …" : r.Current > 0 ? $"{name} T{pr}" : $"{name} —";
+                b.Enabled = !known || r.Current > 0;
+                _listTip.SetToolTip(b, known && r.Current > 0
+                    ? $"{c.Name} — {pr}. tur hakem eşleştirme kağıdı; hakem kağıdı penceresindeki son tercihlerle (ceza formu, düzen, yazı boyu)."
+                    : $"{c.Name} — henüz eşleştirme yok.");
+            }
         bool rk = _ranked.TryGetValue(c.Tnr, out var ranked);
         foreach (var b in _flowResultLists.Controls.OfType<Button>().Where(x => x.Tag is CategoryRef k && k.Tnr == c.Tnr))
         {
@@ -184,11 +206,16 @@ public partial class MainForm
             _btnAllResultLists!.SetBounds(x, _flowResultLists.Top + 2, allW, _btnAllResultLists.PreferredSize.Height);
         }
         int bottom = _flowResultLists.Bottom;
-        if (_lblArbiter is not null && _btnArbiter is not null)
+        if (_lblArbiter is not null && _btnArbiter is not null && _flowArbiter is not null)
         {
-            _btnArbiter.Location = new Point(flowLeft + 2, _flowResultLists.Bottom + 4);
+            // Hakem kısayolları (kategori başına) eşleştirme ve sonuç satırları gibi; altında pencereyi açan düğmeler.
+            _flowArbiter.SetBounds(flowLeft, _flowResultLists.Bottom + 2, flowW, _flowArbiter.Height);
+            FitFlow(_flowArbiter);
+            _lblArbiter.SetBounds(pad, _flowArbiter.Top, labelW, _lblArbiter.Height);
+            if (all && _btnAllArbiter is { Visible: true })
+                _btnAllArbiter.SetBounds(_grpLists.ClientSize.Width - pad - allW, _flowArbiter.Top + 2, allW, _btnAllArbiter.PreferredSize.Height);
+            _btnArbiter.Location = new Point(flowLeft + 2, _flowArbiter.Bottom + 4);
             if (_btnIncidents is not null) _btnIncidents.Location = new Point(_btnArbiter.Right + 6, _btnArbiter.Top);
-            _lblArbiter.SetBounds(pad, _btnArbiter.Top + (_btnArbiter.Height - _lblArbiter.Height) / 2, labelW, _lblArbiter.Height);
             bottom = _btnArbiter.Bottom + 2;
         }
         _grpLists.Height = bottom + _quickPadBottom;
@@ -312,6 +339,44 @@ public partial class MainForm
     }
 
     // ================= Hakem eşleştirme kağıtları =================
+    /// <summary>
+    /// Kısayol: hakem kağıdını pencereyi açmadan, pencerede kaydedilen son tercihlerle basar (ceza formu, düzen, yazı boyu,
+    /// sayfa grupları; döner kategorilerde istenmişse bütün turlar).
+    /// </summary>
+    private async Task PrintArbiterShortcutAsync(IReadOnlyList<CategoryRef> cats)
+    {
+        if (BlockedForTsfEvent("Hakem eşleştirme kağıtları")) return;
+        cats = cats.Where(c => c.Tnr > 0).ToList();
+        if (cats.Count == 0) { SetStatus("Önce bir turnuva yükleyin.", ok: false); return; }
+        var cfg = _config.ArbiterSheets;
+        SetBusy(true);
+        try
+        {
+            UpdateConfigFromUi();
+            var sheets = new List<ArbiterSheet>();
+            foreach (var c in cats)
+            {
+                SetStatus($"Hakem kağıdı hazırlanıyor: {c.Name}…", ok: true);
+                var one = await LoadArbiterSheetAsync(c, null);
+                if (one is null) { Log($"• {c.Name}: eşleştirme yok, hakem kağıdına alınmadı."); continue; }
+                var list = cfg.AllRounds && one.Pairings.System.IsRoundRobin() ? await LoadArbiterRoundsAsync(c) : new List<ArbiterSheet> { one };
+                int group = cfg.Groups.GetValueOrDefault(c.Name, 1);
+                sheets.AddRange(list.Select(s => s with { Group = group }));
+            }
+            if (sheets.Count == 0) { SetStatus("Hakem kağıdı için eşleştirme bulunamadı.", ok: false); return; }
+            var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? CurrentEventName() : _config.Tournament.Name);
+            var printer = ArbiterSheetPrinter.FromConfig(sheets, eventName, cfg);
+            if (printer.PrintWithPreview(this, new PrintOptions(Bulk: cats.Count > 1)))
+            {
+                SetStatus($"✓ Hakem kağıdı yazıcıya gönderildi: {printer.PageCount} sayfa.", ok: true);
+                Log($"Hakem kağıdı: {string.Join(", ", cats.Select(c => c.Name))} — {printer.PageCount} sayfa (ceza formu: {cfg.Penalty}, düzen: {cfg.Layout}).");
+            }
+            else SetStatus("Önizleme kapatıldı; hakem kağıdı basılmadı.", ok: true);
+        }
+        catch (Exception ex) { Fail("Hakem kağıdı", FriendlyNet(ex)); }
+        finally { SetBusy(false); }
+    }
+
     private void OpenArbiterSheets()
     {
         if (BlockedForTsfEvent("Hakem eşleştirme kağıtları")) return;

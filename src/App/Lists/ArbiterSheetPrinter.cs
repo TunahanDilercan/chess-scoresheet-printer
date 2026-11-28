@@ -74,6 +74,21 @@ public sealed class ArbiterSheetPrinter
     /// <param name="penalty">Ceza bildirim formu.</param>
     /// <param name="penaltyOnly">Yalnız ceza formu sayfaları (ayrı sayfa seçeneklerinde; eşleştirme kağıtları basılmaz).</param>
     /// <param name="twoPerPage">Ayrı sayfa ceza formunda bir A4'e iki form (ortadan kesilir).</param>
+    /// <summary>
+    /// Hakem kağıdı penceresinde kaydedilen tercihlerle (düzen, yazı boyu, ceza formu, gruplar): ana ekrandaki kısayollar
+    /// pencereyi açmadan aynı çıktıyı basar.
+    /// </summary>
+    public static ArbiterSheetPrinter FromConfig(IReadOnlyList<ArbiterSheet> sheets, string eventName, Core.ArbiterSheetConfig c)
+    {
+        var layout = Enum.TryParse<SheetLayout>(c.Layout, out var l) ? l : SheetLayout.Fit;
+        var penalty = Enum.TryParse<PenaltyForm>(c.Penalty, out var p) ? p : PenaltyForm.None;
+        bool pageForm = penalty is PenaltyForm.BlankPage or PenaltyForm.FilledPage;
+        var ordered = layout == SheetLayout.Groups
+            ? sheets.Select((s, i) => (s, i)).OrderBy(x => x.s.Group).ThenBy(x => x.i).Select(x => x.s).ToList()
+            : sheets;
+        return new ArbiterSheetPrinter(ordered, eventName, layout, (float)c.FontPt, penalty, pageForm && c.PenaltyOnly, pageForm && c.PenaltyTwoPerPage);
+    }
+
     public ArbiterSheetPrinter(IReadOnlyList<ArbiterSheet> sheets, string eventName, SheetLayout layout, float fontPt = 12.5f,
                                PenaltyForm penalty = PenaltyForm.None, bool penaltyOnly = false, bool twoPerPage = false)
     {
