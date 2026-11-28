@@ -8,6 +8,9 @@ namespace NotasyonOtomasyonu.App;
 /// </summary>
 public class AppForm : Form
 {
+    /// <summary>Her pencere program simgesiyle açılır (başlık, görev çubuğu, Alt+Tab).</summary>
+    public AppForm() => AppIcon.Apply(this);
+
     private bool _scaled;
 
     protected override void OnLoad(EventArgs e)

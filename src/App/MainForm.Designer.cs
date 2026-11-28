@@ -136,7 +136,7 @@ partial class MainForm
         lblTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         lblTitle.ForeColor = System.Drawing.Color.White;
         lblTitle.Font = new System.Drawing.Font("Segoe UI", 15F, System.Drawing.FontStyle.Bold);
-        lblTitle.Text = "Notasyon Kâğıdı Yazdırıcı";
+        lblTitle.Text = "Notasyon Yazdırıcı";
         lblTitle.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
         ((System.ComponentModel.ISupportInitialize)pbLogo).EndInit();
         btnSettings.Text = "Ayarlar";

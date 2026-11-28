@@ -12,7 +12,13 @@ public sealed class UpdateForm : AppForm
     private static readonly Color Ink = Color.FromArgb(40, 44, 36);
 
     private readonly Label _lblHead = new() { AutoSize = true, Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = GreenDark, Margin = new Padding(0) };
-    private readonly Label _lblSub = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(1, 4, 0, 0) };
+    /// <summary>Sürüm geçişi rozeti: "v1.7.5 → v1.7.6".</summary>
+    private readonly Label _lblBadge = new()
+    {
+        AutoSize = true, Font = new Font("Segoe UI", 9.75f, FontStyle.Bold), ForeColor = Color.FromArgb(74, 97, 54),
+        BackColor = Color.FromArgb(234, 240, 226), Padding = new Padding(10, 4, 10, 4), Margin = new Padding(0, 8, 8, 0)
+    };
+    private readonly Label _lblSub = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(0, 12, 0, 0) };
     private readonly RichTextBox _notes = new()
     {
         ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Color.White, Dock = DockStyle.Fill, DetectUrls = false,
@@ -63,13 +69,22 @@ public sealed class UpdateForm : AppForm
 
         // Üst: başlık ve sürüm satırı
         var head = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
-                                         Padding = new Padding(16, 14, 16, 10), BackColor = Color.White };
-        head.Controls.AddRange(new Control[] { _lblHead, _lblSub });
-        var headLine = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Color.FromArgb(226, 228, 220) };
+                                         Padding = new Padding(20, 16, 20, 12), BackColor = Color.FromArgb(250, 250, 247) };
+        var versionRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        versionRow.Controls.AddRange(new Control[] { _lblBadge, _lblSub });
+        head.Controls.AddRange(new Control[] { _lblHead, versionRow });
+        var headLine = new Panel { Dock = DockStyle.Top, Height = 0 };
 
-        // Orta: sürüm notları
-        var notesHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 16, 6), BackColor = Color.White };
-        notesHost.Controls.Add(_notes);
+        // Orta: sürüm notları beyaz kart içinde (ince kenarlı)
+        var notesHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(20, 4, 20, 10), BackColor = Color.FromArgb(250, 250, 247) };
+        var card = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 12, 10, 8), BackColor = Color.White };
+        card.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Color.FromArgb(222, 225, 214));
+            e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+        };
+        card.Controls.Add(_notes);
+        notesHost.Controls.Add(card);
 
         // Alt: bağlantılar solda, düğmeler sağda
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 62, BackColor = Color.FromArgb(242, 242, 236), Padding = new Padding(10, 12, 12, 12) };
@@ -114,7 +129,7 @@ public sealed class UpdateForm : AppForm
     private async Task CheckAsync()
     {
         _lblHead.Text = "Güncellemeler denetleniyor…";
-        _lblSub.Text = $"Kullandığınız sürüm: v{Updater.Current}";
+        SetVersion($"v{Updater.Current}", "kullandığınız sürüm");
         _notes.Clear();
         try
         {
@@ -128,7 +143,7 @@ public sealed class UpdateForm : AppForm
         {
             if (IsDisposed) return;
             _lblHead.Text = "Güncelleme denetlenemedi";
-            _lblSub.Text = $"Kullandığınız sürüm: v{Updater.Current}";
+            SetVersion($"v{Updater.Current}", "kullandığınız sürüm");
             RenderNotes(ex is HttpRequestException or TaskCanceledException
                 ? "GitHub'a ulaşılamadı. İnternet bağlantısını denetleyip yeniden deneyin."
                 : ex.Message, null);
@@ -141,26 +156,26 @@ public sealed class UpdateForm : AppForm
         if (_release is null)
         {
             _lblHead.Text = "Sürüm bilgisi bulunamadı";
-            _lblSub.Text = $"Kullandığınız sürüm: v{cur}";
+            SetVersion($"v{cur}", "kullandığınız sürüm");
             return;
         }
         bool isNewer = Updater.IsNewer(_release);
         bool actionable = Actionable(_release, cur, Velo.IsInstalled, AppPaths.IsPortableMode);
-        var date = _release.Published is { } d ? $" • {d:d MMMM yyyy}" : "";
+        var date = _release.Published is { } d ? d.ToString("d MMMM yyyy", new System.Globalization.CultureInfo("tr-TR")) : "";
         if (isNewer)
         {
             _lblHead.Text = "Yeni sürüm hazır";
-            _lblSub.Text = $"v{cur}  →  v{_release.Version}{date}";
+            SetVersion($"v{cur}  →  v{_release.Version}", date);
         }
         else if (actionable)
         {
             _lblHead.Text = "Yeni güncelleme sistemine geçiş";
-            _lblSub.Text = $"v{cur}{date}";
+            SetVersion($"v{cur}", date);
         }
         else
         {
             _lblHead.Text = "Güncelsiniz";
-            _lblSub.Text = $"v{cur} en son sürüm{date} • Bu sürümde neler var:";
+            SetVersion($"v{cur}", "en son sürüm • bu sürümde neler var:");
         }
         RenderNotes(_release.Notes, null);
         _btnUpdate.Visible = _btnUpdate.Enabled = actionable;
@@ -178,7 +193,7 @@ public sealed class UpdateForm : AppForm
                 break;
             case Route.Migrate:
                 _btnUpdate.Text = "Kur ve yeniden başlat";
-                _lblStatus.Text = $"Tek seferlik kurulum ({_release.SetupSize / 1048576.0:0} MB) • ayarlarınız ve şablonlarınız korunur.";
+                _lblStatus.Text = SizeLine(_release.SetupSize);
                 RenderNotes(_release.Notes,
                     "Bu güncellemede program bilgisayara kurulur.\n" +
                     "- Masaüstüne ve Başlat menüsüne \"Notasyon Yazdırıcı\" kısayolu eklenir.\n" +
@@ -186,7 +201,7 @@ public sealed class UpdateForm : AppForm
                     "- Ayarlarınız, şablonlarınız ve çıktılarınız olduğu gibi kalır.");
                 break;
             default:
-                _lblStatus.Text = $"İndirilecek: {_release.ZipSize / 1048576.0:0} MB • ayarlarınız ve şablonlarınız korunur.";
+                _lblStatus.Text = SizeLine(_release.ZipSize);
                 break;
         }
     }
@@ -241,11 +256,7 @@ public sealed class UpdateForm : AppForm
             var plan = Velo.LastPlan is { } lp && lp.Version == _release?.Version ? lp : await Task.Run(Velo.PlanAsync);
             if (IsDisposed) return;
             _plan = plan;
-            _lblStatus.Text = plan is null
-                ? "Güncelleme paketi henüz hazır değil; biraz sonra yeniden deneyin."
-                : plan.UsesDelta
-                    ? $"İndirilecek: {Mb(plan.DownloadBytes)} (yalnız değişen kısımlar) • ayarlarınız ve şablonlarınız korunur."
-                    : $"İndirilecek: {Mb(plan.DownloadBytes)} • ayarlarınız ve şablonlarınız korunur.";
+            _lblStatus.Text = plan is null ? "Güncelleme paketi henüz hazır değil; biraz sonra yeniden deneyin." : SizeLine(plan.DownloadBytes);
             _btnUpdate.Enabled = plan is not null;
         }
         catch (Exception ex)
@@ -255,7 +266,16 @@ public sealed class UpdateForm : AppForm
         }
     }
 
-    private static string Mb(long bytes) => bytes < 1048576 ? $"{Math.Max(1, bytes / 1024)} KB" : $"{bytes / 1048576.0:0.0} MB";
+    private static string Mb(long bytes) => bytes < 1048576 ? $"{Math.Max(1, bytes / 1024)} KB" : $"{bytes / 1048576.0:0.00} MB";
+
+    /// <summary>Bilgi satırı: yalnız o an indirilecek gerçek boyut.</summary>
+    internal static string SizeLine(long bytes) => $"İndirme boyutu: {Mb(bytes)} • Ayarlarınız ve şablonlarınız korunur.";
+
+    private void SetVersion(string badge, string note)
+    {
+        _lblBadge.Text = badge;
+        _lblSub.Text = note;
+    }
 
     /// <summary>Kalan süre (geçen süre ve ilerlemeden): "yaklaşık 12 sn kaldı".</summary>
     private string Remaining(double fraction)
@@ -339,7 +359,7 @@ public sealed class UpdateForm : AppForm
             void Report(int pct)
             {
                 if (IsDisposed) return;
-                BeginInvoke(() => ShowProgress(plan.UsesDelta ? "İndiriliyor (yalnız değişenler)…" : "İndiriliyor…", size * Math.Clamp(pct, 0, 100) / 100, size));
+                BeginInvoke(() => ShowProgress("İndiriliyor…", size * Math.Clamp(pct, 0, 100) / 100, size));
             }
             await Task.Run(() => Velo.DownloadAsync(plan, Report, _cts!.Token));
             _cts = null;

@@ -190,18 +190,12 @@ public partial class MainForm : Form
     /// <summary>Gömülü ikon ve başlık logosunu yükler (tek dosya exe'de de çalışır).</summary>
     private void LoadBranding()
     {
-        var asm = System.Reflection.Assembly.GetExecutingAssembly();
-        try
-        {
-            using var ico = asm.GetManifestResourceStream("NotasyonOtomasyonu.App.app.ico");
-            if (ico is not null) Icon = new System.Drawing.Icon(ico);
-        }
-        catch { /* ikon yoksa varsayılan */ }
+        AppIcon.Apply(this);   // gömülü 16–256 px katmanlı simge (ortak)
         pbLogo.SetBounds(8, 5, 46, 46);
         // Logo kutunun gerçek piksel boyutunda çizilir (yüksek DPI'da da keskin; ölçekleme yok).
         pbLogo.SizeMode = PictureBoxSizeMode.CenterImage;
         pbLogo.SizeChanged += (_, _) => { _logoProvince = null; if (_config is not null) UpdateProvinceLogo(); };
-        _logoTip.SetToolTip(pbLogo, "Notasyon Kâğıdı Yazdırıcı");
+        _logoTip.SetToolTip(pbLogo, "Notasyon Yazdırıcı");
     }
 
     private readonly ToolTip _logoTip = new();
@@ -223,7 +217,7 @@ public partial class MainForm : Form
         try
         {
             pbLogo.Image = prov is null && !general ? Branding.OfficialLogos.AppLogo(px) : Branding.OfficialLogos.Tsf(prov, px);
-            _logoTip.SetToolTip(pbLogo, prov is null && !general ? "Notasyon Kâğıdı Yazdırıcı" : Branding.OfficialLogos.Caption(prov));
+            _logoTip.SetToolTip(pbLogo, prov is null && !general ? "Notasyon Yazdırıcı" : Branding.OfficialLogos.Caption(prov));
         }
         catch { pbLogo.Image = null; }
         if (old is not null && old != pbLogo.Image) old.Dispose();
