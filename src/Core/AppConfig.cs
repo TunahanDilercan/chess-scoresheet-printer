@@ -228,6 +228,64 @@ public sealed class CardConfig
     /// <summary>Kategori tnr → tema rengi ("#RRGGBB"). Atanan renk kalıcıdır; aynı kategori hep aynı renkte basılır.</summary>
     public Dictionary<string, string> CategoryColors { get; set; } = new();
 
+    /// <summary>
+    /// Kategori ADI → renk, bilgisayar genelinde ve turnuvalar arası: "Açık" bir kez kırmızı seçildiyse sonraki
+    /// turnuvalarda da "Açık" (ya da "AÇIK", "Açık Kategori") kırmızı gelir. Anahtar <see cref="CategoryKey"/>.
+    /// </summary>
+    public Dictionary<string, string> NameColors { get; set; } = new(StringComparer.Ordinal);
+
+    private static readonly System.Globalization.CultureInfo TrCulture = new("tr-TR");
+    private static readonly HashSet<string> NoiseWords = new(StringComparer.Ordinal) { "VE", "KATEGORİ", "KATEGORİSİ", "KATEGORI", "KATEGORISI", "KAT" };
+
+    /// <summary>
+    /// Kategori adının karşılaştırma anahtarı: büyük harf, noktalama ve fazla boşluk atılır, "ve" ve "kategorisi"
+    /// gibi dolgu sözcükleri çıkarılır ("10 Yaş ve Altı" = "10 Yaş Altı", "A Kategorisi" = "A").
+    /// </summary>
+    public static string CategoryKey(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "";
+        var chars = name.Trim().ToUpper(TrCulture).Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ').ToArray();
+        var words = new string(chars).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !NoiseWords.Contains(w)).ToList();
+        return words.Count == 0 ? new string(chars).Trim() : string.Join(" ", words);
+    }
+
+    /// <summary>
+    /// Kategorinin rengi (turnuvalar arası kalıcı): önce adına kayıtlı renk, sonra bu turnuvadaki kayıt; ikisi de yoksa
+    /// bu turnuvada kullanılmamış ilk palet rengi atanır ve hem kategoriye hem ada kaydedilir.
+    /// </summary>
+    public string ColorFor(int categoryTnr, string? name, IEnumerable<(int Tnr, string Name)> eventCategories)
+    {
+        var key = CategoryKey(name);
+        var tnr = categoryTnr.ToString();
+        if (key.Length > 0 && NameColors.TryGetValue(key, out var c)) { CategoryColors[tnr] = c; return c; }
+        if (CategoryColors.TryGetValue(tnr, out c)) { if (key.Length > 0) NameColors[key] = c; return c; }
+        var used = eventCategories.Select(e => NameColors.GetValueOrDefault(CategoryKey(e.Name)) ?? CategoryColors.GetValueOrDefault(e.Tnr.ToString()))
+                                  .Where(x => x is not null).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pick = Palette.FirstOrDefault(p => !used.Contains(p)) ?? Palette[CategoryColors.Count % Palette.Length];
+        CategoryColors[tnr] = pick;
+        if (key.Length > 0) NameColors[key] = pick;
+        return pick;
+    }
+
+    /// <summary>Yalnız adı bilinen kategori (ör. Excel'den gelen sporcu listesi): adına kayıtlı renk ya da yeni palet rengi.</summary>
+    public string ColorForName(string name, IEnumerable<string> otherNames)
+    {
+        var key = CategoryKey(name);
+        if (NameColors.TryGetValue(key, out var c)) return c;
+        var used = otherNames.Select(n => NameColors.GetValueOrDefault(CategoryKey(n))).Where(x => x is not null).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pick = Palette.FirstOrDefault(p => !used.Contains(p)) ?? Palette[NameColors.Count % Palette.Length];
+        NameColors[key] = pick;
+        return pick;
+    }
+
+    /// <summary>Kullanıcının seçtiği renk: bu turnuvadaki kategoriye ve (sonraki turnuvalar için) adına yazılır.</summary>
+    public void SetColor(int? categoryTnr, string name, string hex)
+    {
+        if (categoryTnr is int t) CategoryColors[t.ToString()] = hex;
+        var key = CategoryKey(name);
+        if (key.Length > 0) NameColors[key] = hex;
+    }
+
     /// <summary>Kart yazı tipi (gömülü: "Montserrat", "Oswald", "Inter", "DejaVu Sans").</summary>
     public string FontName { get; set; } = "Montserrat";
 

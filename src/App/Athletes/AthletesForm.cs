@@ -581,16 +581,14 @@ public sealed class AthletesForm : AppForm
     private string? CategoryColor(string category)
     {
         if (!Cfg.UseCategoryColors || string.IsNullOrWhiteSpace(category)) return null;
-        var tnrs = _ctx.Categories.Select(c => c.Tnr).ToList();
-        if (CategoryRefOf(category) is { } cat) return _ctx.Config.Cards.ColorFor(cat.Tnr, tnrs);
+        var cards = _ctx.Config.Cards;
+        var eventCats = _ctx.Categories.Select(c => (c.Tnr, EventGrouping.ShortCategory(c.Name))).ToList();
+        if (CategoryRefOf(category) is { } cat) return cards.ColorFor(cat.Tnr, EventGrouping.ShortCategory(cat.Name), eventCats);
         if (category == SampleCategory) return null;   // boş satırın örnek önizlemesi: renk atanmaz, kaydedilmez
-        var key = CategoryKey(category);
-        if (Cfg.CategoryColors.TryGetValue(key, out var c)) return c;
-        var used = tnrs.Select(t => _ctx.Config.Cards.CategoryColors.GetValueOrDefault(t.ToString()))
-                       .Concat(Cfg.CategoryColors.Values).Where(x => x is not null).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var pick = CardConfig.Palette.FirstOrDefault(x => !used.Contains(x)) ?? CardConfig.Palette[Cfg.CategoryColors.Count % CardConfig.Palette.Length];
-        Cfg.CategoryColors[key] = pick;
-        return pick;
+        // Eski (yalnız bu pencereye ait) kayıt varsa ortak ada göre hafızaya taşınır: masa kartlarıyla ve sonraki turnuvalarla aynı renk.
+        if (!cards.NameColors.ContainsKey(CardConfig.CategoryKey(category)) && Cfg.CategoryColors.TryGetValue(CategoryKey(category), out var old))
+            cards.SetColor(null, category, old);
+        return cards.ColorForName(category, eventCats.Select(e => e.Item2));
     }
 
     private CategoryRef? CategoryRefOf(string category)
@@ -638,8 +636,8 @@ public sealed class AthletesForm : AppForm
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         var hex = CardLayout.ToHex(dlg.Color);
-        if (CategoryRefOf(category) is { } cat) _ctx.Config.Cards.CategoryColors[cat.Tnr.ToString()] = hex;
-        else Cfg.CategoryColors[CategoryKey(category)] = hex;
+        if (CategoryRefOf(category) is { } cat) _ctx.Config.Cards.SetColor(cat.Tnr, EventGrouping.ShortCategory(cat.Name), hex);
+        else _ctx.Config.Cards.SetColor(null, category, hex);   // ada göre: sonraki turnuvalarda da bu renk
         _ctx.SaveConfig();
         RefreshCategoryColors();
         UpdatePreview();

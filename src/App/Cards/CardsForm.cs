@@ -268,12 +268,13 @@ public sealed class CardsForm : AppForm
     // ================= Veri =================
     private void FillGrid()
     {
-        var tnrs = _ctx.Categories.Select(c => c.Tnr).ToList();
+        var eventCats = _ctx.Categories.Select(c => (c.Tnr, EventGrouping.ShortCategory(c.Name))).ToList();
         bool assigned = false;
         foreach (var c in _ctx.Categories)
         {
-            assigned |= !Cfg.CategoryColors.ContainsKey(c.Tnr.ToString());
-            var color = CardLayout.ParseColor(Cfg.ColorFor(c.Tnr, tnrs), Color.Gray);
+            var shortName = EventGrouping.ShortCategory(c.Name);
+            assigned |= !Cfg.CategoryColors.ContainsKey(c.Tnr.ToString()) || !Cfg.NameColors.ContainsKey(CardConfig.CategoryKey(shortName));
+            var color = CardLayout.ParseColor(Cfg.ColorFor(c.Tnr, shortName, eventCats), Color.Gray);
             var label = EventGrouping.ShortCategory(c.Name).ToUpper(Tr);
             int i = _grid.Rows.Add(true, label, "", "…", "…");
             var row = _grid.Rows[i];
@@ -456,7 +457,7 @@ public sealed class CardsForm : AppForm
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         SetColorCell(row, dlg.Color);
-        Cfg.CategoryColors[c.Tnr.ToString()] = CardLayout.ToHex(dlg.Color);
+        Cfg.SetColor(c.Tnr, EventGrouping.ShortCategory(c.Name), CardLayout.ToHex(dlg.Color));   // sonraki turnuvalarda da bu renk
         _ctx.SaveConfig();
         UpdatePreview();
     }

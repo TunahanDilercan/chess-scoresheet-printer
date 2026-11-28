@@ -216,14 +216,14 @@ public class ReportTests
     public void CardColors_AreDistinctAndPersistent()
     {
         var cfg = new CardConfig();
-        var tnrs = new[] { 10, 11, 12 };
-        var a = cfg.ColorFor(10, tnrs);
-        var b = cfg.ColorFor(11, tnrs);
-        var c = cfg.ColorFor(12, tnrs);
+        var cats = new[] { (10, "8 Yaş"), (11, "10 Yaş"), (12, "Açık") };
+        var a = cfg.ColorFor(10, "8 Yaş", cats);
+        var b = cfg.ColorFor(11, "10 Yaş", cats);
+        var c = cfg.ColorFor(12, "Açık", cats);
         Assert.Equal(3, new[] { a, b, c }.Distinct().Count());
-        Assert.Equal(b, cfg.ColorFor(11, tnrs)); // ikinci kez aynı renk
+        Assert.Equal(b, cfg.ColorFor(11, "10 Yaş", cats)); // ikinci kez aynı renk
 
-        cfg.CategoryColors["10"] = "#123456"; // kullanıcı değiştirdi
-        Assert.Equal("#123456", cfg.ColorFor(10, tnrs));
+        cfg.SetColor(10, "8 Yaş", "#123456"); // kullanıcı değiştirdi
+        Assert.Equal("#123456", cfg.ColorFor(10, "8 Yaş", cats));
     }
 }
