@@ -370,7 +370,7 @@ public partial class MainForm
             if (sheets.Count == 0) { SetStatus("Hakem kağıdı için eşleştirme bulunamadı.", ok: false); return; }
             var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? CurrentEventName() : _config.Tournament.Name);
             var printer = ArbiterSheetPrinter.FromConfig(sheets, eventName, cfg);
-            if (printer.PrintWithPreview(this, new PrintOptions(Bulk: cats.Count > 1)))
+            if (printer.PrintWithPreview(this, PrintOptions.ForPages(printer.PageCount)))   // pencereyle aynı kural
             {
                 SetStatus($"✓ Hakem kağıdı yazıcıya gönderildi: {printer.PageCount} sayfa.", ok: true);
                 Log($"Hakem kağıdı: {string.Join(", ", cats.Select(c => c.Name))} — {printer.PageCount} sayfa (ceza formu: {cfg.Penalty}, düzen: {cfg.Layout}).");
@@ -409,20 +409,29 @@ public partial class MainForm
 
     /// <summary>
     /// Döner (Berger) kategorinin bütün turları: eşleştirmeler baştan bellidir ve masa numaraları
-    /// turdan tura değişmez, hakem kağıdı bir kerede basılabilir.
+    /// turdan tura değişmez, hakem kağıdı bir kerede basılabilir. Eşleştirmesi okunamayan tur atlanır ve işlem
+    /// kaydına yazılır (sonraki turlar yine alınır); ağ hatası olduğu gibi bildirilir.
     /// </summary>
     private async Task<List<ArbiterSheet>> LoadArbiterRoundsAsync(CategoryRef cat)
     {
         var r = await RoundsOfAsync(cat.Tnr);
         var list = new List<ArbiterSheet>();
-        for (int rd = 1; rd <= Math.Min(r.Max, 30); rd++)
+        var missing = new List<int>();
+        for (int rd = 1; rd <= Math.Min(r.Max, MaxArbiterRounds); rd++)
         {
             var s = await LoadArbiterSheetAsync(cat, rd);
-            if (s is null) break;
-            list.Add(s);
+            if (s is null) missing.Add(rd);
+            else list.Add(s);
         }
+        if (missing.Count > 0)
+            Log($"Uyarı: {cat.Name}: {string.Join(", ", missing)}. tur eşleştirmesi bulunamadı; hakem kağıdına alınmadı.");
+        if (r.Max > MaxArbiterRounds)
+            Log($"Uyarı: {cat.Name}: {r.Max} turun ilk {MaxArbiterRounds} turu alındı.");
         return list;
     }
+
+    /// <summary>Tek seferde alınacak en çok tur (çift devreli 32 kişilik Berger = 62 tur).</summary>
+    private const int MaxArbiterRounds = 62;
 
     /// <summary>Turun tarihi ve saati ("11.10.2026 • 10.00"); program yoksa null.</summary>
     private async Task<string?> RoundWhenAsync(int catTnr, int round)

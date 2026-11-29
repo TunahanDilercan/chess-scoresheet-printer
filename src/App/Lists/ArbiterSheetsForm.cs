@@ -56,6 +56,8 @@ public sealed class ArbiterSheetsForm : AppForm
     private ArbiterSheetPrinter? _printer;
     private int _page;
     private int _pending;
+    private int _roundLoads;           // "bütün turlar" yüklenen kategori sayısı (bitene dek yazdırılmaz)
+    private string? _roundsProblem;    // bütün turlar alınamadıysa kullanıcıya gösterilir
     private bool _init = true;
 
     public ArbiterSheetsForm(ArbiterSheetsContext ctx)
@@ -90,7 +92,7 @@ public sealed class ArbiterSheetsForm : AppForm
         _cboPenalty.SelectedIndexChanged += (_, _) => { UpdatePenaltyOnly(); SaveOptions(); Rebuild(); };
         _chkPenaltyOnly.CheckedChanged += (_, _) => { SaveOptions(); Rebuild(); };
         _chkTwoPerPage.CheckedChanged += (_, _) => { SaveOptions(); Rebuild(); };
-        _chkAllRounds.CheckedChanged += async (_, _) => { SaveOptions(); await LoadRoundsAsync(); };
+        _chkAllRounds.CheckedChanged += async (_, _) => { SaveOptions(); _roundsProblem = null; await LoadRoundsAsync(); };
         _btnPrev.Click += (_, _) => ShowPage(_page - 1);
         _btnNext.Click += (_, _) => ShowPage(_page + 1);
         _btnPrint.Click += (_, _) => Print();
@@ -248,6 +250,21 @@ public sealed class ArbiterSheetsForm : AppForm
 
     private static bool IsRoundRobin(ArbiterSheet? s) => s?.Pairings.System.IsRoundRobin() == true;
 
+    /// <summary>Tur listesi kısaltması: "1–7"; arada eksik varsa görünür ("1–3, 5–7").</summary>
+    internal static string RoundsText(IEnumerable<int> rounds)
+    {
+        var r = rounds.Distinct().OrderBy(x => x).ToList();
+        var parts = new List<string>();
+        for (int i = 0; i < r.Count;)
+        {
+            int j = i;
+            while (j + 1 < r.Count && r[j + 1] == r[j] + 1) j++;
+            parts.Add(i == j ? r[i].ToString() : $"{r[i]}–{r[j]}");
+            i = j + 1;
+        }
+        return string.Join(", ", parts);
+    }
+
     /// <summary>Döner kategorilerin bütün turları (bir kez alınır); Tur hücresi "1–7" olur.</summary>
     private async Task LoadRoundsAsync(DataGridViewRow? only = null)
     {
@@ -257,17 +274,24 @@ public sealed class ArbiterSheetsForm : AppForm
             if (row.Tag is not CategoryRef c || !IsRoundRobin(_sheets.GetValueOrDefault(c.Tnr))) continue;
             if (_chkAllRounds.Checked && !_rounds.ContainsKey(c.Tnr))
             {
+                _roundLoads++;
+                UpdateStatus();
                 _lblStatus.Text = $"{row.Cells["Kategori"].Value}: bütün turlar alınıyor…";
                 List<ArbiterSheet> list;
                 try { list = await _ctx.LoadAllRounds(c); }
-                catch { list = new(); }
+                catch (Exception ex)
+                {
+                    list = new();
+                    _roundsProblem = $"{row.Cells["Kategori"].Value}: bütün turlar alınamadı ({ex.Message}); yalnız seçili tur basılır.";
+                }
+                finally { _roundLoads--; }
                 if (IsDisposed) return;
                 if (list.Count > 0) _rounds[c.Tnr] = list;
             }
             bool was = _init;
             _init = true;
             row.Cells["Tur"].Value = _chkAllRounds.Checked && _rounds.TryGetValue(c.Tnr, out var all)
-                ? $"{all.Min(s => s.Round)}–{all.Max(s => s.Round)}" : _sheets[c.Tnr]!.Round.ToString();
+                ? RoundsText(all.Select(s => s.Round)) : _sheets[c.Tnr]!.Round.ToString();
             row.Cells["Tur"].ReadOnly = _chkAllRounds.Checked && _rounds.ContainsKey(c.Tnr);
             _init = was;
         }
@@ -351,17 +375,19 @@ public sealed class ArbiterSheetsForm : AppForm
         var sel = Selected();
         int cats = sel.Select(s => s.Category).Distinct().Count();
         _lblStatus.Text = _pending > 0 ? $"Eşleştirmeler alınıyor… ({_grid.Rows.Count - _pending}/{_grid.Rows.Count})"
+            : _roundLoads > 0 ? "Bütün turlar alınıyor…"
+            : _roundsProblem is { } rp ? rp
             : sel.Count == 0 && _printer is not null ? $"Boş ceza bildirim formu • {_printer.PageCount} sayfa A4"
             : sel.Count == 0 ? "Basılacak kategori yok (eşleştirmesi yayımlanmış kategori seçin)."
             : $"{cats} kategori{(sel.Count > cats ? $" • {sel.Count} tur" : "")} • {sel.Sum(s => s.Pairings.Pairings.Count(p => !p.IsBye))} masa • {_printer?.PageCount ?? 0} sayfa A4";
-        _btnPrint.Enabled = _btnPdf.Enabled = _printer is not null && _pending == 0;
+        _btnPrint.Enabled = _btnPdf.Enabled = _printer is not null && _pending == 0 && _roundLoads == 0;
     }
 
     // ================= Çıktı =================
     private void Print()
     {
         if (_printer is null) return;
-        if (_printer.PrintWithPreview(this, new PrintOptions(Bulk: _printer.PageCount > 1))) _lblStatus.Text = $"✓ {_printer.PageCount} sayfa yazıcıya gönderildi.";
+        if (_printer.PrintWithPreview(this, PrintOptions.ForPages(_printer.PageCount))) _lblStatus.Text = $"✓ {_printer.PageCount} sayfa yazıcıya gönderildi.";
     }
 
     private void SavePdf()

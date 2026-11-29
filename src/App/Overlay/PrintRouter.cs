@@ -13,7 +13,11 @@ namespace NotasyonOtomasyonu.App.Overlay;
 /// "doğrudan yazdır" açık olsa da (ayar açıksa) önce yazıcı penceresi gelir. <paramref name="Printer"/>: bu baskının
 /// yazıcısı (çoklu yazıcı modu). <paramref name="NoDialog"/>: pencere hiç açılmaz (seçimler önceden onaylandı).
 /// </summary>
-public sealed record PrintOptions(bool Bulk = false, string? Printer = null, bool NoDialog = false);
+public sealed record PrintOptions(bool Bulk = false, string? Printer = null, bool NoDialog = false)
+{
+    /// <summary>Ortak kural: birden çok sayfalık çıktı toplu baskıdır (kısayol ile pencere aynı onayı gösterir).</summary>
+    public static PrintOptions ForPages(int pages) => new(Bulk: pages > 1);
+}
 
 public static class PrintRouter
 {
