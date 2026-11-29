@@ -74,12 +74,7 @@
     <ProjectReference Include="..\Online\Online.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <!-- config.json exe yanına kopyalansın (yoksa varsayılan üretilir). -->
-    <None Include="..\..\config.json" Condition="Exists('..\..\config.json')">
-      <Link>config.json</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </None>
-  </ItemGroup>
+  <!-- Kişisel ayar dosyası (config.json) derlemeye ve yayın paketine alınmaz: ayarlar %APPDATA%'da üretilir;
+       geliştirmede hazır ayar gerekiyorsa CSP_CONFIG_DIR ile bir klasör gösterilir. -->
 
 </Project>

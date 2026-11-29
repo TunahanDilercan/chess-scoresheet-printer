@@ -29,11 +29,27 @@ foreach ($d in $folder, $single, $velo, $upload) {
     New-Item -ItemType Directory -Force $d | Out-Null
 }
 $csproj = Join-Path $root "src\App\App.csproj"
+
+# Pakete kişisel dosya girmesin (ayar, yedek, günlük, çıktı): bulunursa yayın durur.
+$personal = '^(config.*\.json|.*\.bak|.*\.bozuk-.*|portable|.*\.log)$'
+function Assert-NoPersonalFiles([string]$Dir, [string]$What) {
+    $bad = @(Get-ChildItem $Dir -Recurse -File | Where-Object { $_.Name -match $personal -or $_.FullName -match '\\outputs\\' })
+    if ($bad.Count -gt 0) { throw "$What içinde kişisel dosya var, yayın durduruldu: " + (($bad | ForEach-Object Name) -join ', ') }
+}
+function Assert-NoPersonalEntries([string]$Archive) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($Archive)
+    try {
+        $bad = @($z.Entries | Where-Object { [IO.Path]::GetFileName($_.FullName) -match $personal -or $_.FullName -match '(^|/)outputs/' })
+        if ($bad.Count -gt 0) { throw "$([IO.Path]::GetFileName($Archive)) içinde kişisel dosya var, yayın durduruldu: " + (($bad | ForEach-Object FullName) -join ', ') }
+    } finally { $z.Dispose() }
+}
 $notesFull = (Resolve-Path $Notes).Path
 
 Write-Host "1/5 Klasör yayını"
 dotnet publish $csproj -c Release -r win-x64 --self-contained true -p:Version=$Version -o $folder | Out-Host
 if ($LASTEXITCODE) { throw "dotnet publish (klasör) başarısız" }
+Assert-NoPersonalFiles $folder "Klasör yayını"
 
 Write-Host "2/5 Önceki sürüm (fark paketi için)"
 & $Vpk download github --skip-updates -x --repoUrl $Repo -o $velo | Out-Host
@@ -52,6 +68,7 @@ if ($LASTEXITCODE) { throw "dotnet publish (tek exe) başarısız" }
 $zipName = "ChessScoresheetPrinter-v$Version-win-x64"
 $stage = Join-Path $out $zipName
 New-Item -ItemType Directory -Force $stage | Out-Null
+Assert-NoPersonalFiles $single "Tek exe yayını"
 Copy-Item (Join-Path $single "ChessScoresheetPrinter.exe") $stage
 Copy-Item (Join-Path $single "LatoFont") $stage -Recurse
 Compress-Archive -Path "$stage\*" -DestinationPath (Join-Path $upload "$zipName.zip")
@@ -61,6 +78,7 @@ $mine = Get-ChildItem $velo -File | Where-Object {
     $_.Name -in @("releases.win.json", "assets.win.json", "RELEASES", "ChessScoresheetPrinter-win-Setup.exe", "ChessScoresheetPrinter-win-Portable.zip") -or
     $_.Name -like "ChessScoresheetPrinter-$Version-*.nupkg" }
 $mine | Copy-Item -Destination $upload
+Get-ChildItem $upload -File | Where-Object { $_.Extension -in ".zip", ".nupkg" } | ForEach-Object { Assert-NoPersonalEntries $_.FullName }
 $setup = "ChessScoresheetPrinter-win-Setup.exe"
 $h = { param($f) (Get-FileHash (Join-Path $upload $f) -Algorithm SHA256).Hash.ToLower() }
 [IO.File]::WriteAllText((Join-Path $upload "$zipName.sha256"), "$(& $h "$zipName.zip")  $zipName.zip`n$(& $h $setup)  $setup`n")
