@@ -62,4 +62,36 @@ public class PrintOptionsTests : IDisposable
         PrintRouter.ApplyTarget(doc, Pdf);
         Assert.Equal(Pdf, doc.PrinterSettings.PrinterName);
     }
+
+    [Fact]
+    public void ApplyTarget_MissingExplicitPrinter_Throws_DoesNotFallBack()
+    {
+        PrintRouter.Config = new PrintConfig();
+        using var doc = new PrintDocument();
+        var before = doc.PrinterSettings.PrinterName;
+        var missing = "Ağdan düşmüş yazıcı " + Guid.NewGuid().ToString("N")[..6];
+        var ex = Assert.Throws<PrinterUnavailableException>(() => PrintRouter.ApplyTarget(doc, missing));
+        Assert.Equal(missing, ex.Printer);
+        Assert.Contains("başka yazıcıya gönderilmedi", ex.Message);
+        Assert.Equal(before, doc.PrinterSettings.PrinterName);   // varsayılana/kayıtlıya kaymadı
+    }
+
+    [Fact]
+    public void ApplyTarget_NoExplicitPrinter_StillUsesDefault()
+    {
+        PrintRouter.Config = new PrintConfig();
+        using var doc = new PrintDocument();
+        PrintRouter.ApplyTarget(doc);   // hata yok
+        PrintRouter.ApplyTarget(doc, "  ");
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(2, 2)]
+    [InlineData(150, 99)]
+    public void PrinterCopies_IsClamped(int set, int expected)
+    {
+        PrintRouter.Config = new PrintConfig { Copies = set };
+        Assert.Equal(expected, PrintRouter.PrinterCopies);
+    }
 }

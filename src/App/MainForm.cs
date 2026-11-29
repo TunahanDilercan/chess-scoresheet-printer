@@ -1320,12 +1320,12 @@ public partial class MainForm : Form
     /// </summary>
     private void PrintAcrossPrinters(List<(CategoryRef Cat, Tournament T)> perCategory, IReadOnlyList<string> printers, int copies)
     {
-        int per = Math.Max(1, copies);
-        var weights = perCategory.Select(c => c.T.Pairings.Count * per).ToList();
+        // Ağırlık ve gösterilen sayı gerçek kâğıt: sayfaya iki notasyon basan şablon ve yazıcının kopya ayarı hesaba katılır.
+        var weights = perCategory.Select(c => SheetsFor(new[] { c.T }, copies)).ToList();
         var groups = PrintSplit.Contiguous(weights, printers.Count);
         var shares = groups.Select((g, i) => new Overlay.PrinterShare(printers[i],
                                                                       g.Select(k => ButtonText(perCategory[k].Cat)).ToList(),
-                                                                      g.Sum(k => weights[k]))).ToList();
+                                                                      SheetsFor(g.Select(k => perCategory[k].T), copies))).ToList();
         if (_config.Printing.ConfirmBulk)
         {
             using var dlg = new Overlay.MultiPrintDialog(shares, _config.Printing, () => SaveConfig()) { Icon = Icon };
@@ -1333,19 +1333,48 @@ public partial class MainForm : Form
         }
         int sent = 0;
         var done = new List<string>();
+        var notSent = new List<string>();
         for (int i = 0; i < groups.Count; i++)
         {
+            var share = shares[i];
+            var cats = string.Join(", ", share.Categories);
+            if (notSent.Count > 0) { notSent.Add($"{share.Printer} ({cats})"); continue; }   // sıra bozulmasın: ilk hatadan sonra durulur
             var items = groups[i].Select(k => perCategory[k].T).ToList();
             var combined = items[0] with { Pairings = items.SelectMany(t => t.Pairings).ToList() };
-            SetStatus($"{i + 1}/{groups.Count}. yazıcıya gönderiliyor: {shares[i].Printer} ({shares[i].Sheets} kâğıt)…", ok: true);
-            if (!PrintTournament(combined, copies, new Overlay.PrintOptions(Printer: shares[i].Printer, NoDialog: true))) break;
-            sent += shares[i].Sheets;
-            done.Add($"{shares[i].Printer}: {shares[i].Sheets}");
+            SetStatus($"{i + 1}/{groups.Count}. yazıcıya gönderiliyor: {share.Printer} ({share.Sheets} kâğıt)…", ok: true);
+            try
+            {
+                if (!PrintTournament(combined, copies, new Overlay.PrintOptions(Printer: share.Printer, NoDialog: true)))
+                { notSent.Add($"{share.Printer} ({cats}): vazgeçildi"); continue; }
+            }
+            catch (Exception ex) when (ex is not UserMessageException)
+            {
+                Log($"Uyarı: {share.Printer} yazıcısına gönderilemedi ({cats}): {(ex is Overlay.PrinterUnavailableException ? ex.Message : FriendlyNet(ex))}");
+                notSent.Add($"{share.Printer} ({cats})");
+                continue;
+            }
+            sent += share.Sheets;
+            done.Add($"{share.Printer}: {share.Sheets}");
+            Log($"Gönderildi: {share.Printer} ← {cats} ({share.Sheets} kâğıt).");
         }
-        if (done.Count == groups.Count)
+        if (notSent.Count == 0)
             SetStatus($"✓ {sent} kâğıt {groups.Count} yazıcıya gönderildi ({string.Join(" • ", done)}).", ok: true);
         else
-            SetStatus($"{done.Count}/{groups.Count} yazıcıya gönderildi ({sent} kâğıt); kalanlar gönderilemedi — işlem kaydına bakın.", ok: false);
+        {
+            Log($"Gönderilmeyenler: {string.Join("; ", notSent)}. Bu kategorileri tek tek basabilirsiniz.");
+            SetStatus($"{done.Count}/{groups.Count} yazıcıya gönderildi ({sent} kâğıt); gönderilmeyenler işlem kaydında.", ok: false);
+        }
+    }
+
+    /// <summary>Bu kategoriler bir arada basılınca çıkacak kâğıt (sayfa × yazıcı kopyası).</summary>
+    private int SheetsFor(IEnumerable<Tournament> items, int copies)
+    {
+        var list = items.ToList();
+        var pairings = list.SelectMany(t => t.Pairings).ToList();
+        if (pairings.Count == 0) return 0;
+        var expanded = ExpandCopies(list[0] with { Pairings = pairings }, copies).Pairings;
+        int pages = Overlay.SheetPages.Build(expanded, p => _config.TemplateFor(p.System)).Count;
+        return pages * Overlay.PrintRouter.PrinterCopies;
     }
 
     private bool PrintTournament(Tournament baseT, int copies, Overlay.PrintOptions? options = null)

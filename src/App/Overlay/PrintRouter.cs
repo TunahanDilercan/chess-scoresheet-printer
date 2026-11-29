@@ -106,11 +106,17 @@ public static class PrintRouter
     /// <summary>Önizleme atlanır mı: doğrudan yazdırda (toplu onayda yalnız yazıcı penceresi açılır) ya da seçimler onaylandıysa.</summary>
     public static bool SkipsPreview(PrintOptions? options) => IsSilent || options?.NoDialog == true;
 
-    /// <summary>Hedef yazıcıyı ve kopya sayısını belgeye uygular (pencere açılacaksa önceden seçili gelir).</summary>
+    /// <summary>
+    /// Hedef yazıcıyı ve kopya sayısını belgeye uygular (pencere açılacaksa önceden seçili gelir). Açıkça bir yazıcı
+    /// istenmişse (çoklu yazıcı) ve o yazıcı yoksa <see cref="PrinterUnavailableException"/>: baskı başka yazıcıya kaymaz.
+    /// </summary>
     public static void ApplyTarget(PrintDocument doc, string? printer = null)
     {
-        if (!string.IsNullOrWhiteSpace(printer) && InstalledPrinters().Contains(printer, StringComparer.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(printer))
+        {
+            if (!InstalledPrinters().Contains(printer, StringComparer.OrdinalIgnoreCase)) throw new PrinterUnavailableException(printer);
             doc.PrinterSettings.PrinterName = printer;
+        }
         else if (!string.IsNullOrWhiteSpace(Config.PrinterName) && TargetAvailable)
             doc.PrinterSettings.PrinterName = Config.PrinterName;
         // Yazıcının kendi tercihleri (sessiz mod vb.); kağıt ve yön sonra programca ayarlanır.
@@ -118,6 +124,9 @@ public static class PrintRouter
             PrinterPreferences.Apply(doc, devmode);
         doc.PrinterSettings.Copies = (short)Math.Clamp(Config.Copies, 1, 99);
     }
+
+    /// <summary>Yazıcının kendi kopya ayarı (her sayfa kaç kez basılır; 1–99).</summary>
+    public static int PrinterCopies => Math.Clamp(Config.Copies, 1, 99);
 
     /// <summary>Ayarlı tepsi, seçilen yazıcıda varsa uygulanır; A5 belgede (notasyon) varsa A5 tepsisi.</summary>
     private static void ApplySource(PrintDocument doc)
