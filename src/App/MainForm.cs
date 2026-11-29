@@ -747,6 +747,7 @@ public partial class MainForm : Form
         ShowPairings(null);
         if (IsTsfEvent) return; // kayıt önizlemesi kategorinin grubuna gitti; eşleştirme henüz yok
         int current = await UpdateRoundsForCategoryAsync(c.Tnr);
+        if (current == RoundsSuperseded) return;   // bu arada başka kategori seçildi: onun işleyicisi sürdürür
         if (current == 0)
         {
             SetStatus($"“{ButtonText(c)}”: henüz eşleştirme yayımlanmamış.", ok: false);
@@ -780,9 +781,13 @@ public partial class MainForm : Form
                 TournamentDates.DefaultPick(TournamentDates.Parse(rangeStr)));
     }
 
+    /// <summary>Tur bilgisi geldiğinde başka kategori seçilmişti: tur düğmeleri kurulmadı.</summary>
+    private const int RoundsSuperseded = int.MinValue;
+
     /// <summary>
     /// Seçili kategorinin turlarını (gerekirse online) bulup tur butonlarını kurar.
-    /// Eşlenmiş son turu döndürür (henüz yoksa 0; bilgi alınamadıysa -1).
+    /// Eşlenmiş son turu döndürür (henüz yoksa 0; bilgi alınamadıysa -1; yanıt gelene dek başka kategori
+    /// seçildiyse <see cref="RoundsSuperseded"/>: düğmeler yeni seçimin olur, eski yanıt onları ezmez).
     /// </summary>
     private async Task<int> UpdateRoundsForCategoryAsync(int catTnr)
     {
@@ -797,6 +802,7 @@ public partial class MainForm : Form
                 _roundCache[catTnr] = rounds;
                 var cat = CurrentCategories().FirstOrDefault(c => c.Tnr == catTnr);
                 if (cat is not null) UpdateQuickButton(cat);
+                if (SelectedCategory() is { } now && now.Tnr != catTnr) return RoundsSuperseded;
             }
             // Berger'de başka kategoriye geçince seçilen tur korunur.
             BuildRoundButtons(rounds.Max, PrintRound(rounds));
@@ -911,20 +917,23 @@ public partial class MainForm : Form
         }
         if (catTnr < 0) { SetStatus("Turnuva henüz chess-results'ta yok: eşleştirme yayımlanınca listeden seçin.", ok: false); return; }
         int round = SelectedRound();
+        var cat = SelectedCategory();   // istek bu seçim için: yanıt gelince hâlâ seçili değilse atılır
         int seq = ++_syncSeq;
+        bool Stale() => seq != _syncSeq || SelectedCategory()?.Tnr != cat?.Tnr || SelectedRound() != round;
         SetBusy(true);
         SetStatus($"{round}. tur eşleştirmeleri çekiliyor…", ok: true);
         try
         {
             var t = await _online.GetPairingsAsync(catTnr.Value, round, SystemOf(catTnr.Value));
-            if (seq != _syncSeq) return; // bu arada başka kategori/tur seçildi: eski sonucu at
+            // Bu arada başka kategori/tur seçildi (yeni çekim başlamamış olsa da): eski sonuç başka seçimin adıyla görünmesin.
+            if (Stale()) return;
             // Sistem sayfadan anlaşıldıysa (ör. ayrıntıları gizli takım turnuvası) hatırla.
             if (t.System != TournamentSystem.Unknown && SystemOf(catTnr.Value) != t.System)
             {
                 var old = _roundCache.TryGetValue(catTnr.Value, out var r) ? r : (ChessResultsParser.UnknownMaxRound, 0, t.System);
                 _roundCache[catTnr.Value] = (old.Item1, old.Item2, t.System);
             }
-            t = StampCategory(t, EventGrouping.ShortCategory(SelectedCategory()?.Name ?? ""));
+            t = StampCategory(t, EventGrouping.ShortCategory(cat?.Name ?? ""));
             if (t.Pairings.Count == 0)
             {
                 SetStatus($"{round}. tur için eşleştirme yok (henüz oluşturulmamış olabilir).", ok: false);
@@ -938,7 +947,6 @@ public partial class MainForm : Form
                 UpdateInfoLabel();
             }
 
-            var cat = SelectedCategory();
             _config.Online.SelectedCategoryTnr = catTnr;
             _config.Online.SelectedCategoryName = cat?.Name;
             _config.Online.SelectedTnr ??= _eventTnr;
@@ -952,7 +960,7 @@ public partial class MainForm : Form
         }
         catch (Exception ex)
         {
-            if (seq != _syncSeq) return;
+            if (Stale()) return;
             if (showWarnings) Fail("Eşleştirme çekilemedi", FriendlyNet(ex));
             else { SetStatus($"{round}. tur eşleştirmeleri çekilemedi — yenile düğmesiyle (F5) tekrar deneyin.", ok: false); Log("Uyarı: " + FriendlyNet(ex)); }
             _syncedTournament = null;
