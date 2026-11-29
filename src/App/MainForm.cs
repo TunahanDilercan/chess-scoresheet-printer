@@ -918,8 +918,12 @@ public partial class MainForm : Form
         if (catTnr < 0) { SetStatus("Turnuva henüz chess-results'ta yok: eşleştirme yayımlanınca listeden seçin.", ok: false); return; }
         int round = SelectedRound();
         var cat = SelectedCategory();   // istek bu seçim için: yanıt gelince hâlâ seçili değilse atılır
+        int? evt = _eventTnr;
         int seq = ++_syncSeq;
-        bool Stale() => seq != _syncSeq || SelectedCategory()?.Tnr != cat?.Tnr || SelectedRound() != round;
+        // Yanıt geldiğinde veri kaynağı (çevrimiçi/dosya), turnuva, kategori ve tur aynı kalmış olmalı: yoksa
+        // ekrandaki (baskı ve PDF'in kullandığı) tablo başka bir seçimin verisiyle ezilmez.
+        bool Stale() => seq != _syncSeq || !rbOnline.Checked || _eventTnr != evt
+                        || SelectedCategory()?.Tnr != cat?.Tnr || SelectedRound() != round;
         SetBusy(true);
         SetStatus($"{round}. tur eşleştirmeleri çekiliyor…", ok: true);
         try
@@ -1015,11 +1019,12 @@ public partial class MainForm : Form
             var perCategory = new List<(CategoryRef Cat, Tournament T)>();
             Tournament? first = null;
             int okCats = 0;
+            int pinnedRound = SelectedRound();   // hazırlık sürerken tur değiştirilse de bütün kategoriler bu turla çekilir
             foreach (var cat in cats)
             {
                 SetStatus($"Çekiliyor: {cat.Name}…", ok: true);
                 Tournament t;
-                try { t = await FetchCategoryAsync(cat); }
+                try { t = await FetchCategoryAsync(cat, selectedRound: pinnedRound); }
                 catch (InvalidOperationException) // bu kategoride o tur henüz eşlenmemiş
                 {
                     Log($"• {cat.Name}: eşleştirme yok, atlandı.");
@@ -1051,9 +1056,9 @@ public partial class MainForm : Form
     /// Bir kategorinin turunu (verilmezse seçili tur, kategori o tura gelmediyse son tur) çekip
     /// normalize + kullanıcı seçimi (yoksa varsayılan: BAY ve hariç tutulanlar basılmaz) + meta uygular.
     /// </summary>
-    private async Task<Tournament> FetchCategoryAsync(CategoryRef cat, int? forceRound = null)
+    private async Task<Tournament> FetchCategoryAsync(CategoryRef cat, int? forceRound = null, int? selectedRound = null)
     {
-        int round = forceRound ?? await ResolveRoundForCategoryAsync(cat.Tnr);
+        int round = forceRound ?? await ResolveRoundForCategoryAsync(cat.Tnr, selectedRound ?? SelectedRound());
         var raw = await _online.GetPairingsAsync(cat.Tnr, round, SystemOf(cat.Tnr));
         var t = Validation.Normalize(raw, keepByeSheets: true);
         t = StampCategory(t, EventGrouping.ShortCategory(cat.Name)); // her kağıt kendi kategorisini taşısın
@@ -1078,9 +1083,8 @@ public partial class MainForm : Form
     /// Kategorinin yazdırılacak turu: kullanıcının seçtiği tur; kategori henüz o tura
     /// gelmediyse (eşleştirmesi yoksa) o kategorinin eşlenmiş son turu.
     /// </summary>
-    private async Task<int> ResolveRoundForCategoryAsync(int catTnr)
+    private async Task<int> ResolveRoundForCategoryAsync(int catTnr, int sel)
     {
-        int sel = SelectedRound();
         if (!_roundCache.TryGetValue(catTnr, out var rounds))
         {
             try
