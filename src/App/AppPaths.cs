@@ -34,7 +34,55 @@ internal static class AppPaths
     /// </summary>
     public static (int Copied, string? Problem) MigrateOutputs(string baseDir) => MigrateOutputs(baseDir, OutputDir);
 
-    internal static (int Copied, string? Problem) MigrateOutputs(string baseDir, string target)
+    /// <summary>
+    /// Kurulu sürüm güncellenirken (Velopack) eski program klasörü önce packages\VelopackTemp\tmp_* altına yedeklenir,
+    /// yeni sürümün "güncellendi" kancası çalışır, yedek ancak ondan sonra silinir. 1.7.6 ve öncesi çıktıları program
+    /// klasörüne (current\outputs) yazıyordu: kanca o yedekteki çıktıları veri klasörüne taşır (aynı diskte anında;
+    /// kancanın süresi kısıtlı). <paramref name="currentDir"/>: yeni sürümün klasörü (…\current).
+    /// </summary>
+    public static (int Copied, string? Problem) RescueOutputsAfterUpdate(string currentDir) => RescueOutputsAfterUpdate(currentDir, OutputDir);
+
+    internal static (int Copied, string? Problem) RescueOutputsAfterUpdate(string currentDir, string target)
+    {
+        var root = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(currentDir));
+        if (root is null) return (0, null);
+        var temp = Path.Combine(root, "packages", "VelopackTemp");
+        if (!Directory.Exists(temp)) return (0, null);
+        int total = 0;
+        string? problem = null;
+        foreach (var backup in Directory.EnumerateDirectories(temp).Where(d => Directory.Exists(Path.Combine(d, "outputs"))))
+        {
+            var (n, p) = MigrateOutputs(backup, target, move: true);
+            total += n;
+            problem ??= p;
+        }
+        return (total, problem);
+    }
+
+    private const string RescueNote = "guncellemede-kurtarilan-ciktilar.txt";
+
+    /// <summary>Kancada kurtarılan çıktıların sayısını not eder (kanca arayüz gösteremez; program açılınca söylenir).</summary>
+    public static void NoteRescue((int Copied, string? Problem) r)
+    {
+        if (r.Copied == 0 && r.Problem is null) return;
+        try { File.WriteAllText(Path.Combine(DataDir, RescueNote), $"{r.Copied}\n{r.Problem}"); } catch { }
+    }
+
+    /// <summary>Notu okuyup siler (bir kez gösterilir).</summary>
+    public static (int Copied, string? Problem)? TakeRescueNote()
+    {
+        var path = Path.Combine(DataDir, RescueNote);
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var lines = File.ReadAllText(path).Split('\n', 2);
+            File.Delete(path);
+            return (int.TryParse(lines[0], out var n) ? n : 0, lines.Length > 1 && lines[1].Trim().Length > 0 ? lines[1].Trim() : null);
+        }
+        catch { return null; }
+    }
+
+    internal static (int Copied, string? Problem) MigrateOutputs(string baseDir, string target, bool move = false)
     {
         var old = Path.Combine(baseDir, "outputs");
         if (!Directory.Exists(old) || SameDir(old, target)) return (0, null);
@@ -56,6 +104,7 @@ internal static class AppPaths
                     dst = Path.Combine(Path.GetDirectoryName(dst)!, $"{name} ({i}){ext}");
                 }
                 if (same) continue;
+                if (move) { File.Move(src, dst); copied++; continue; }   // güncelleme yedeğinden: kaynak zaten silinecek
                 File.Copy(src, dst);
                 if (!SameContent(src, dst)) { problem ??= $"{rel} doğru kopyalanamadı"; continue; }
                 copied++;

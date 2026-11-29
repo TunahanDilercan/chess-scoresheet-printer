@@ -52,6 +52,33 @@ public class OutputMigrationTests : IDisposable
     }
 
     [Fact]
+    public void AfterVelopackUpdate_OutputsInBackupAreMovedToDataFolder()
+    {
+        // Velopack: eski "current" packages\VelopackTemp	mp_* altına yedeklenir, yeni sürüm current'a gelir.
+        var root = Path.Combine(_root, "kurulum");
+        var backup = Path.Combine(root, "packages", "VelopackTemp", "tmp_eski");
+        var fresh = Path.Combine(root, "packages", "VelopackTemp", "tmp_yeni_bos");
+        Directory.CreateDirectory(Path.Combine(backup, "outputs", "raporlar"));
+        Directory.CreateDirectory(fresh);
+        Directory.CreateDirectory(Path.Combine(root, "current"));
+        File.WriteAllText(Path.Combine(backup, "outputs", "tur5.pdf"), "PDF-176");
+        File.WriteAllText(Path.Combine(backup, "outputs", "raporlar", "tutanak.docx"), "DOCX-176");
+        Directory.CreateDirectory(Data);
+        File.WriteAllText(Path.Combine(Data, "tur5.pdf"), "BAŞKA");   // aynı adlı başka dosya ezilmez
+
+        var (n, problem) = AppPaths.RescueOutputsAfterUpdate(Path.Combine(root, "current") + "\\", Data);
+        Assert.Null(problem);
+        Assert.Equal(2, n);
+        Assert.Equal("BAŞKA", File.ReadAllText(Path.Combine(Data, "tur5.pdf")));
+        Assert.Equal("PDF-176", File.ReadAllText(Path.Combine(Data, "tur5 (2).pdf")));
+        Assert.Equal("DOCX-176", File.ReadAllText(Path.Combine(Data, "raporlar", "tutanak.docx")));
+    }
+
+    [Fact]
+    public void AfterUpdate_NoBackup_DoesNothing()
+        => Assert.Equal((0, (string?)null), AppPaths.RescueOutputsAfterUpdate(Path.Combine(_root, "yok", "current"), Data));
+
+    [Fact]
     public void OutputDir_IsNotInsideTheProgramFolder()
     {
         // Kurulu sürümde program klasörü (Velopack "current") güncellemede değişir; çıktılar onun dışında olmalı.

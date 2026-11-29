@@ -16,7 +16,18 @@ internal static class Program
     {
         // Velopack: kurulum, kaldırma ve güncelleme adımlarında program bu argümanlarla çağrılır; o durumda
         // gerekeni yapıp çıkar. Olağan açılışta hemen döner.
-        VelopackApp.Build().SetArgs(args).Run();
+        VelopackApp.Build().SetArgs(args)
+            // Güncellemeden hemen sonra (eski sürümün klasörü henüz silinmeden): eski çıktıları kalıcı klasöre taşı.
+            .OnAfterUpdateFastCallback(_ =>
+            {
+                try
+                {
+                    AppPaths.Init(AppContext.BaseDirectory);
+                    AppPaths.NoteRescue(AppPaths.RescueOutputsAfterUpdate(AppContext.BaseDirectory));
+                }
+                catch { /* güncelleme yine tamamlanır */ }
+            })
+            .Run();
 
         // Güncellemeden sonra: eski sürüm kapanana kadar bekle (config.json'u ikisi aynı anda yazmasın), eski exe'yi sil.
         for (int i = 0; i + 1 < args.Length; i++)

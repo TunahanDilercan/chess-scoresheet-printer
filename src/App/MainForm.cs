@@ -68,6 +68,13 @@ public partial class MainForm : Form
         if (_configMigratedFrom is not null)
             Log($"ℹ Ayarlar ve şablonlar artık {_configPath} dosyasında (güncellemede ve exe taşınınca kaybolmaz). " +
                 $"Eski dosya yedek olarak duruyor: {_configMigratedFrom}");
+        if (AppPaths.TakeRescueNote() is { } rescued)
+        {
+            if (rescued.Copied > 0)
+                Log($"ℹ Güncellemede eski program klasöründeki {rescued.Copied} çıktı (PDF, rapor) korunarak {_outputDir} klasörüne taşındı.");
+            if (rescued.Problem is not null)
+                Log($"Uyarı: güncellemede bazı eski çıktılar taşınamadı ({rescued.Problem}).");
+        }
         if (movedOutputs > 0)
             Log($"ℹ Çıktılar (PDF, rapor) artık {_outputDir} klasöründe: güncellemede silinmez. Eski klasördeki {movedOutputs} dosya buraya kopyalandı.");
         if (outputProblem is not null)
