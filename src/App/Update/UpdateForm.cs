@@ -177,7 +177,9 @@ public sealed class UpdateForm : AppForm
             _lblHead.Text = "Güncelsiniz";
             SetVersion($"v{cur}", "en son sürüm • bu sürümde neler var:");
         }
-        RenderNotes(_release.Notes, null);
+        RenderNotes(string.IsNullOrWhiteSpace(_release.Notes)
+            ? "Bu sürümün notları şu an alınamadı. Bütün değişiklikler için aşağıdaki \"Tüm sürüm notları\" bağlantısını açın."
+            : _release.Notes, null);
         _btnUpdate.Visible = _btnUpdate.Enabled = actionable;
         _lnkSkip.Visible = isNewer;
         _btnClose.Text = actionable ? "Daha sonra" : "Kapat";

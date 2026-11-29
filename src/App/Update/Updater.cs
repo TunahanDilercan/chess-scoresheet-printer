@@ -62,8 +62,18 @@ public static class Updater
         if (!Velo.IsInstalled) return await LatestAsync(ct).ConfigureAwait(false);
         var plan = await Task.Run(Velo.PlanAsync, ct).ConfigureAwait(false);
         Velo.LastPlan = plan;
-        return plan is null ? new ReleaseInfo(Current, "v" + Current, "", ReleasesPage, null, "", "", 0, null) : Velo.ToRelease(plan);
+        if (plan is not null) return Velo.ToRelease(plan);
+        // Güncel: "bu sürümde neler var" notları GitHub'daki aynı sürümün kaydından (alınamazsa notsuz).
+        ReleaseInfo? gh = null;
+        try { gh = await LatestAsync(ct).ConfigureAwait(false); } catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { }
+        return CurrentRelease(gh);
     }
+
+    /// <summary>Kullanılan sürümün bilgisi: GitHub'daki son sürüm bu sürümse onun notu ve tarihi.</summary>
+    public static ReleaseInfo CurrentRelease(ReleaseInfo? latest)
+        => latest is not null && latest.Version == Current
+            ? new ReleaseInfo(Current, latest.Tag, latest.Notes, latest.HtmlUrl, latest.Published, "", "", 0, null)
+            : new ReleaseInfo(Current, "v" + Current, "", ReleasesPage, null, "", "", 0, null);
 
     /// <summary>GitHub'daki son yayımlanmış sürüm (taslak/ön sürüm değil). Windows paketi yoksa null.</summary>
     public static async Task<ReleaseInfo?> LatestAsync(CancellationToken ct = default)
