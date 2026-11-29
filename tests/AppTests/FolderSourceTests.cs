@@ -329,4 +329,73 @@ public sealed class FolderSourceTests : IDisposable
             Pump(() => Blocked(app) is null, what: "erişim geri geldi");
         });
     }
+
+    [Fact]
+    public void UnreadableSave_KeepsLastGoodTable_PrintStaysBlocked_UntilAValidSave()
+    {
+        var a = Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi"));
+        var old = SwissManagerFolder.RetryDelays;
+        SwissManagerFolder.RetryDelays = new[] { TimeSpan.FromMilliseconds(50) };
+        try
+        {
+            OnSta(app =>
+            {
+                Open(app, _dir);
+                var good = Grid(app);
+                Assert.Null(Blocked(app));
+                var full = TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi", date: 20261129);
+                File.WriteAllBytes(a, full[..(full.Length / 2)]);          // bozuk kayıt
+                Folder(app).Touch(a);
+                Pump(() => Folder(app).Get(a) is { Pending: false, Error: not null } && Blocked(app) is { } b && b.Contains("okunamadı"), what: "bozuk kayıt engeli");
+                Assert.Same(good, Grid(app));                               // son sağlam tablo ekranda
+                Assert.Contains("okunamadı", Assert.ThrowsAny<TargetInvocationException>(() => Call(app, "BuildTournament")).InnerException!.Message);
+                Assert.False(F<Button>(app, "btnPrint").Enabled);
+                Assert.False(F<Button>(app, "btnPdf").Enabled);
+                Thread.Sleep(300);
+                Assert.NotNull(Blocked(app));                               // kendiliğinden kalkmıyor
+
+                File.WriteAllBytes(a, full);                                 // geçerli kayıt
+                Folder(app).Touch(a);
+                Pump(() => Blocked(app) is null, what: "geçerli kayıt");
+                Assert.True(F<Button>(app, "btnPrint").Enabled);
+                Assert.Equal("29.11.2026", Folder(app).Get(a)!.File!.Date);
+            });
+        }
+        finally { SwissManagerFolder.RetryDelays = old; }
+    }
+
+    [Fact]
+    public void FolderRefresh_WhileJsonIsActive_DoesNotChangeItsTitleDateOrPrintData()
+    {
+        var a = Put("a.TUNX", TunxSamples.Build(6, Two, category: "A Kategorisi", date: 20261128));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            // JSON dosyası açıldı
+            var json = new Tournament("JSON Turnuvası", 4, new[] { new Pairing(1, new Player(1, "Dosya Beyaz"), new Player(2, "Dosya Siyah")) });
+            Info("_fileTournament").SetValue(app, json);
+            F<RadioButton>(app, "rbFile").Checked = true;
+            Cfg(app).Tournament.Name = "JSON Turnuvası";
+            Cfg(app).Tournament.Date = "01.03.2026";
+            Cfg(app).Tournament.DateRange = "01.03.2026";
+            var before = (Tournament)Call(app, "BuildTournament")!;
+
+            File.WriteAllBytes(a, TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi", date: 20261130));   // arka planda yeni tur
+            Pump(() => Folder(app).Get(a) is { Pending: false, File.LastRound: 3 }, what: "arka plan yenilemesi");
+            for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(10); }
+
+            Assert.Equal("JSON Turnuvası", Cfg(app).Tournament.Name);
+            Assert.Equal("01.03.2026", Cfg(app).Tournament.Date);
+            Assert.Equal("Dosya Beyaz", Grid(app)!.Pairings.Single().White.Name);
+            var after = (Tournament)Call(app, "BuildTournament")!;
+            Assert.Equal(before.Name, after.Name);
+            Assert.Equal(before.Date, after.Date);
+            Assert.Equal(before.Pairings.Select(p => p.White.Name), after.Pairings.Select(p => p.White.Name));
+            Assert.Equal(before.RoundNo, after.RoundNo);
+
+            F<RadioButton>(app, "rbFolder").Checked = true;            // klasöre dönünce klasörün adı/tarihi gelir
+            Pump(() => Grid(app)?.RoundNo == 3, what: "klasöre dönüş");
+            Assert.NotEqual("JSON Turnuvası", Cfg(app).Tournament.Name);
+        });
+    }
 }

@@ -132,7 +132,7 @@ public partial class MainForm
         _lnkFolderRename.Visible = has;
         _lnkFolderRename.Left = _lblFolderTitle.Right + UiScale.Px(8);
         _btnFolderDir.Text = has ? "Klasör değiştir" : "Klasör seç…";
-        if (has && !_config.Tournament.ManualOverride)
+        if (has && rbFolder.Checked && !_config.Tournament.ManualOverride)   // başka kaynak açıkken onun turnuva adı korunur
         {
             _config.Tournament.Name = _lblFolderTitle.Text;
             UpdateInfoLabel();
@@ -375,7 +375,7 @@ public partial class MainForm
             t = StampCategory(t, e.File.Category.Length > 0 ? EventGrouping.ShortCategory(e.File.Category) : null);
             _folderTournament = t;
             _folderShownReadAt = e.ReadAt;
-            if (!_config.Tournament.ManualOverride)
+            if (rbFolder.Checked && !_config.Tournament.ManualOverride)   // başka kaynak açıkken onun adı/tarihi değişmesin
             {
                 if (e.File.DateRange is { } d) ApplyAutoDate(d);   // bugün turnuva günüyse o gün, değilse ilk gün
                 ApplyFolderTitle();   // turnuva adı: ana turnuva (klasör) adı
@@ -423,6 +423,10 @@ public partial class MainForm
         if (e is null) return "Seçili turnuva dosyası klasörde yok (silinmiş ya da taşınmış).";
         if (e.Pending) return "Swiss-Manager dosyayı kaydediyor; yeni hâli okununca basılabilir (birkaç saniye).";
         if (e.File is null) return "Turnuva dosyası okunamadı: " + (e.Error ?? "bilinmeyen sorun");
+        // Son kayıt okunamadı (bozuk, kilitli, erişilemez): ekrandaki tablo son SAĞLAM okumadır ama dosyanın güncel
+        // hâli değildir; dosya yeniden başarıyla okunana kadar yazdır, PDF ve listeler kapalı.
+        if (e.Error is not null) return "Turnuva dosyasının son hâli okunamadı (" + e.Error + "). Ekrandaki tablo son sağlam okuma; " +
+                                        "dosya Swiss-Manager'da yeniden kaydedilip okununca basılabilir.";
         if (_folderTournament is null) return "Tur seçin.";
         if (_folderShownReadAt != e.ReadAt) return "Liste dosyanın son hâliyle güncelleniyor; birazdan yeniden deneyin.";
         return null;
