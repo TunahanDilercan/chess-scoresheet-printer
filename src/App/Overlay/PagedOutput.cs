@@ -164,14 +164,29 @@ public static class PagedOutput
 
     /// <summary>PDF (300 dpi, arka planda); aynı sayfalar bir kez gömülür.</summary>
     public static Task SavePdfAsync(IPagedOutput o, string path, IProgress<(int Done, int Total)>? progress, CancellationToken ct)
-        => Task.Run(() => GdiPdf.Save(path, Enumerable.Range(0, o.PageCount).Select(o.PageKey).ToList(), o.PageSizePt.Width, o.PageSizePt.Height,
-                                      (g, key) => Draw(o, g, FirstPage(o, key)), dpi: Dpi, format: GdiPdf.PageFormat.Photo,
-                                      progress: progress, ct: ct), ct);
+        => Task.Run(() =>
+        {
+            var (keys, first) = KeyIndex(o);
+            GdiPdf.Save(path, keys, o.PageSizePt.Width, o.PageSizePt.Height,
+                        (g, key) => Draw(o, g, first.GetValueOrDefault(key)), dpi: Dpi, format: GdiPdf.PageFormat.Photo,
+                        progress: progress, ct: ct);
+        }, ct);
 
-    private static int FirstPage(IPagedOutput o, object key)
+    /// <summary>
+    /// Sayfa anahtarları (sırayla) ve her anahtarın ilk sayfası tek geçişte: her anahtar bir kez okunur (eskiden her
+    /// ayrı sayfa için baştan aranıyordu; 2.000 sayfada 2 milyon okuma). Aynı içerikli sayfalar yine tek resim olur.
+    /// </summary>
+    internal static (List<object> Keys, Dictionary<object, int> First) KeyIndex(IPagedOutput o)
     {
-        for (int i = 0; i < o.PageCount; i++) if (Equals(o.PageKey(i), key)) return i;
-        return 0;
+        var keys = new List<object>(o.PageCount);
+        var first = new Dictionary<object, int>();
+        for (int i = 0; i < o.PageCount; i++)
+        {
+            var key = o.PageKey(i);
+            keys.Add(key);
+            first.TryAdd(key, i);
+        }
+        return (keys, first);
     }
 
     /// <summary>Sayfayı 300 dpi resme çizip JPEG (%95) olarak döndürür; yazıcıya küçük ve hızlı gider.</summary>
