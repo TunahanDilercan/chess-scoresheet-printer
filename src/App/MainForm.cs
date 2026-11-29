@@ -394,9 +394,9 @@ public partial class MainForm : Form
         using var dlg = new MetaEditForm(_config);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _config.Tournament.ManualOverride = true; // artık senkronda ezilmesin
-        SaveConfig();
+        bool saved = SaveConfig();
         UpdateInfoLabel();
-        SetStatus("Turnuva bilgisi güncellendi (kalıcı).", ok: true);
+        if (saved) SetStatus("Turnuva bilgisi güncellendi (kalıcı).", ok: true);
     }
 
     private void btnExclude_Click(object? sender, EventArgs e)
@@ -1621,14 +1621,14 @@ public partial class MainForm : Form
     }
 
     /// <summary>Ayarları kaydeder; kaydedilemezse (disk dolu, izin yok…) bir kez uyarır — değişiklikler sessizce kaybolmasın.</summary>
-    private void SaveConfig()
+    /// <summary>Ayarları kaydeder; false = kaydedilemedi (uyarı gösterildi, ardından "kaydedildi" denmemeli).</summary>
+    private bool SaveConfig()
     {
         _config.Save(_configPath);
-        if (AppConfig.LastSaveError is { } err)
-        {
-            LogOnce($"Uyarı: Ayarlar kaydedilemedi ({_configPath}): {err}");
-            SetStatus("Ayarlar kaydedilemedi — işlem kaydına bakın.", ok: false);
-        }
+        if (AppConfig.LastSaveError is not { } err) return true;
+        LogOnce($"Uyarı: Ayarlar kaydedilemedi ({_configPath}): {err}");
+        SetStatus("Ayarlar kaydedilemedi — işlem kaydına bakın.", ok: false);
+        return false;
     }
 
     private void Fail(string title, string message)

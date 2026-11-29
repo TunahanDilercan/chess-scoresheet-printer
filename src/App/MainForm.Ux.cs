@@ -146,10 +146,10 @@ public partial class MainForm
         _config.Printing.PrinterName = string.Equals(name, Overlay.PrintRouter.DefaultPrinter(), StringComparison.OrdinalIgnoreCase) ? null : name;
         _config.Printing.Copies = Math.Clamp((int)doc.PrinterSettings.Copies, 1, 20);
         if (Overlay.PrinterPreferences.Capture(doc.PrinterSettings) is { } devmode) _config.Printing.DevModes[name] = devmode;
-        SaveConfig();
+        bool saved = SaveConfig();
         Overlay.PrintRouter.Config = _config.Printing;
         UpdatePrintButtonsForSilent();
-        SetStatus($"Yazıcı: {name}" + (_config.Printing.Copies > 1 ? $" • {_config.Printing.Copies} kopya" : "") + " — tercihler kaydedildi.", ok: true);
+        if (saved) SetStatus($"Yazıcı: {name}" + (_config.Printing.Copies > 1 ? $" • {_config.Printing.Copies} kopya" : "") + " — tercihler kaydedildi.", ok: true);
     }
 
     /// <summary>Hedef yazıcının Windows yazdırma sırası penceresi (bekleyen işler).</summary>
@@ -169,10 +169,10 @@ public partial class MainForm
     {
         using var f = new Overlay.PrinterSettingsForm(_config.Printing) { Icon = Icon };
         if (f.ShowDialog(this) != DialogResult.OK) return;
-        SaveConfig();
+        bool saved = SaveConfig();
         Overlay.PrintRouter.Config = _config.Printing;
         UpdatePrintButtonsForSilent();
-        SetStatus("Yazıcı ayarları kaydedildi: " + Overlay.PrintRouter.TargetName, ok: true);
+        if (saved) SetStatus("Yazıcı ayarları kaydedildi: " + Overlay.PrintRouter.TargetName, ok: true);
     }
 
     /// <summary>Yazıcı satırının yazısı ("HP LaserJet • Tepsi 2 • doğrudan · değiştir").</summary>

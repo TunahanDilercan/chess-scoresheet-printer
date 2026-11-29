@@ -325,7 +325,7 @@ public partial class MainForm
         var sel = SelectedCategory();
         var ctx = new IncidentsContext(tnr, CurrentEventName(), CurrentCategories().Select(IncidentCategoryName).Distinct().ToList(),
             sel is null ? null : IncidentCategoryName(sel), IsTsfEvent ? 0 : SelectedRound(), null,
-            IsTsfEvent ? null : LookupBoardAsync, _config, SaveConfig);
+            IsTsfEvent ? null : LookupBoardAsync, _config, () => SaveConfig());
         using var f = new IncidentsForm(ctx) { Icon = Icon };
         f.ShowDialog(this);
         var n = _config.Incidents.GetValueOrDefault(tnr.ToString())?.Count ?? 0;

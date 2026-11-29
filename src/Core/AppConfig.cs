@@ -119,9 +119,33 @@ public sealed class AppConfig
     public static AppConfig Load(string path)
     {
         if (!File.Exists(path)) return TryRead(path + ".bak") ?? new AppConfig();
-        if (TryRead(path) is { } cfg) return cfg;
+        if (TryRead(path) is { } cfg) { lock (Unreadable) Unreadable.Remove(Path.GetFullPath(path)); return cfg; }
         try { File.Copy(path, $"{path}.bozuk-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: true); } catch { }
+        // Sonraki kayıt bozuk dosyayı yedeğe (.bak) çevirmesin: sağlam yedek korunur.
+        lock (Unreadable) Unreadable.Add(Path.GetFullPath(path));
         return TryRead(path + ".bak") ?? new AppConfig();
+    }
+
+    /// <summary>Bu oturumda okunamadığı görülen ayar dosyaları (kaydederken yedeğe alınmazlar).</summary>
+    private static readonly HashSet<string> Unreadable = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Dosyada açıkça null yazılmış bölümleri (ör. "Printing": null) varsayılanlarıyla doldurur: program bunları
+    /// hep dolu sayar. Yalnız bu derlemedeki ayar sınıflarına iner; listeler ve sözlükler yalnız null ise yenilenir.
+    /// </summary>
+    private static void FillNullSections(object target, object defaults, int depth = 0)
+    {
+        if (depth > 4) return;
+        foreach (var prop in target.GetType().GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+        {
+            if (!prop.CanRead || !prop.CanWrite || prop.GetIndexParameters().Length > 0 || prop.PropertyType.IsValueType || prop.PropertyType == typeof(string)) continue;
+            var def = prop.GetValue(defaults);
+            if (def is null) continue;
+            var cur = prop.GetValue(target);
+            if (cur is null) prop.SetValue(target, def);
+            else if (prop.PropertyType.Assembly == typeof(AppConfig).Assembly && prop.PropertyType.IsClass)
+                FillNullSections(cur, def, depth + 1);
+        }
     }
 
     private static AppConfig? TryRead(string path)
@@ -131,6 +155,7 @@ public sealed class AppConfig
             if (!File.Exists(path)) return null;
             var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), JsonOpts);
             if (cfg is null) return null;
+            FillNullSections(cfg, new AppConfig());
             // Mapping boş geldiyse varsayılanlarla doldur ki parser çalışsın.
             if (cfg.Mapping is null || cfg.Mapping.Count == 0)
                 cfg.Mapping = DefaultMapping();
@@ -158,8 +183,12 @@ public sealed class AppConfig
             // elektrik kesilse ya da program kapansa bile ayarlar ve şablonlar yarım kalmaz.
             var tmp = path + ".tmp";
             File.WriteAllText(tmp, json);
-            if (File.Exists(path)) File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true);
-            else File.Move(tmp, path);
+            bool unreadable;
+            lock (Unreadable) unreadable = Unreadable.Contains(Path.GetFullPath(path));
+            if (!File.Exists(path)) File.Move(tmp, path);
+            else if (unreadable) File.Replace(tmp, path, null, ignoreMetadataErrors: true);   // bozuk dosya yedeğin yerine geçmez
+            else File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true);
+            lock (Unreadable) Unreadable.Remove(Path.GetFullPath(path));
             LastSaveError = null;
         }
         catch (Exception ex) { LastSaveError = ex.Message; }
