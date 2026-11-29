@@ -60,13 +60,18 @@ public partial class MainForm : Form
         // Ayarlar %APPDATA%\ChessScoresheetPrinter\config.json'da (ilk açılışta exe yanından taşınır; Program.Main).
         _configPath = AppPaths.ConfigFile;
         _configMigratedFrom = AppPaths.MigratedFrom;
-        _outputDir = Path.Combine(baseDir, "outputs");
+        _outputDir = AppPaths.OutputDir;   // veri klasöründe: güncellemede silinmez
         Directory.CreateDirectory(_outputDir);
+        var (movedOutputs, outputProblem) = AppPaths.MigrateOutputs(baseDir);
 
         _config = AppConfig.Load(_configPath);
         if (_configMigratedFrom is not null)
             Log($"ℹ Ayarlar ve şablonlar artık {_configPath} dosyasında (güncellemede ve exe taşınınca kaybolmaz). " +
                 $"Eski dosya yedek olarak duruyor: {_configMigratedFrom}");
+        if (movedOutputs > 0)
+            Log($"ℹ Çıktılar (PDF, rapor) artık {_outputDir} klasöründe: güncellemede silinmez. Eski klasördeki {movedOutputs} dosya buraya kopyalandı.");
+        if (outputProblem is not null)
+            Log($"Uyarı: eski çıktı klasöründeki bazı dosyalar kopyalanamadı ({outputProblem}). Eski klasör: {Path.Combine(baseDir, "outputs")}");
         // Afiş, logo, fotoğraf, rapor şablonu ve kağıt görselleri de veri klasörüne (yolları kırılmasın)
         int moved = AppPaths.MigrateAssets(_config, baseDir);
         if (moved > 0)

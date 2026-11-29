@@ -21,6 +21,60 @@ internal static class AppPaths
     /// <summary>Kullanıcı verisi klasörü (config.json ve eklenen dosyalar).</summary>
     public static string DataDir { get; private set; } = AppContext.BaseDirectory;
 
+    /// <summary>
+    /// Üretilen PDF ve raporların varsayılan klasörü: veri klasöründe (güncellemede silinmez). Eskiden program
+    /// klasöründeydi; kurulu sürümde Velopack o klasörü her güncellemede değiştirdiği için dosyalar kaybolabiliyordu.
+    /// </summary>
+    public static string OutputDir => Path.Combine(DataDir, "outputs");
+
+    /// <summary>
+    /// Program klasöründeki eski "outputs" dosyalarını yeni çıktı klasörüne kopyalar (kaynak yerinde kalır).
+    /// Yeniden çalıştırılabilir: aynı içerikli dosya atlanır, aynı adla farklı içerik "ad (2).pdf" olarak kopyalanır.
+    /// Döner: kopyalanan dosya sayısı ve (varsa) sorun.
+    /// </summary>
+    public static (int Copied, string? Problem) MigrateOutputs(string baseDir) => MigrateOutputs(baseDir, OutputDir);
+
+    internal static (int Copied, string? Problem) MigrateOutputs(string baseDir, string target)
+    {
+        var old = Path.Combine(baseDir, "outputs");
+        if (!Directory.Exists(old) || SameDir(old, target)) return (0, null);
+        int copied = 0;
+        string? problem = null;
+        foreach (var src in Directory.EnumerateFiles(old, "*", SearchOption.AllDirectories))
+        {
+            try
+            {
+                var rel = Path.GetRelativePath(old, src);
+                var dst = Path.Combine(target, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+                var name = Path.GetFileNameWithoutExtension(dst);
+                var ext = Path.GetExtension(dst);
+                bool same = false;
+                for (int i = 2; File.Exists(dst); i++)
+                {
+                    if (SameContent(src, dst)) { same = true; break; }
+                    dst = Path.Combine(Path.GetDirectoryName(dst)!, $"{name} ({i}){ext}");
+                }
+                if (same) continue;
+                File.Copy(src, dst);
+                if (!SameContent(src, dst)) { problem ??= $"{rel} doğru kopyalanamadı"; continue; }
+                copied++;
+            }
+            catch (Exception ex) { problem ??= ex.Message; }
+        }
+        return (copied, problem);
+    }
+
+    /// <summary>İki dosya aynı içerikte mi (önce boyut, eşitse SHA-256).</summary>
+    internal static bool SameContent(string a, string b)
+    {
+        var fa = new FileInfo(a); var fb = new FileInfo(b);
+        if (!fa.Exists || !fb.Exists || fa.Length != fb.Length) return false;
+        using var sa = File.OpenRead(a);
+        using var sb = File.OpenRead(b);
+        return System.Security.Cryptography.SHA256.HashData(sa).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(sb));
+    }
+
     /// <summary>Ayar dosyası.</summary>
     public static string ConfigFile { get; private set; } = Path.Combine(AppContext.BaseDirectory, "config.json");
 
