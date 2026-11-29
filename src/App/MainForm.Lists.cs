@@ -292,11 +292,16 @@ public partial class MainForm
             await PrintListsAsync(new[] { cat }, results, _gridTournament.RoundNo);
             return;
         }
-        // Dosya: elimizdeki eşleştirmeden (sıralama yok).
-        var t = ApplyConfigMeta(_gridTournament with { RoundNo = (int)numRound.Value });
+        // Dosya / Swiss-Manager klasörü: elimizdeki eşleştirmeden (sıralama yok).
+        if (FolderPrintBlockReason() is { } blocked) { SetStatus(blocked, ok: false); return; }
+        var t = GridListTournament();
         var block = new ListBlock(t.Name, t.Pairings.FirstOrDefault()?.Category ?? "", new[] { ListPrinter.RoundSection(t, t.RoundNo, results, null) });
         await ShowListAsync(new[] { block }, results);
     }
+
+    /// <summary>Listedeki eşleştirme (liste baskısı için). Tur: dosya kaynağında tur kutusu, klasörde tablonun kendi turu.</summary>
+    internal Tournament GridListTournament()
+        => ApplyConfigMeta(_gridTournament! with { RoundNo = rbFile.Checked ? (int)numRound.Value : _gridTournament!.RoundNo });
 
     private Task ShowListAsync(IReadOnlyList<ListBlock> blocks, bool results)
     {

@@ -20,8 +20,12 @@ public sealed record TunxFile(
     int PlayerCount,
     IReadOnlyList<Player> Players,
     IReadOnlyList<TunxRound> Rounds,
-    string? Problem)
+    string? Problem,
+    string? EndDate = null)
 {
+    /// <summary>Turnuva günleri: "28.11.2026 - 29.11.2026" (tek günse yalnız tarih); bugün turnuva günüyse o gün seçilir.</summary>
+    public string? DateRange => Date is null ? null : EndDate is { } end && end != Date ? $"{Date} - {end}" : Date;
+
     /// <summary>Basılabilen son tur (eşleşmesi tam okunan); yoksa 0.</summary>
     public int LastRound => Rounds.Count == 0 ? 0 : Rounds[^1].Round;
 
@@ -108,6 +112,7 @@ public static class TunxReader
         string name = Str(b, ref pos).Trim();
         string category = Str(b, ref pos).Trim();
         string? date = DateOf(U32(b, c + 0x47));
+        string? endDate = DateOf(U32(b, c + 0x4B));
 
         // Oyuncular: 30 yazı + 110 baytlık sayısal blok; bölüm tam eşleşme işaretinde bitmeli (yapı tutarlılığı).
         var players = new List<Player>(n);
@@ -139,7 +144,7 @@ public static class TunxReader
         }
 
         var (rounds, problem) = SplitRounds(records, n, players);
-        return new TunxFile(name, category, date, plannedRounds, n, players, rounds, problem);
+        return new TunxFile(name, category, date, plannedRounds, n, players, rounds, problem, endDate);
     }
 
     /// <summary>

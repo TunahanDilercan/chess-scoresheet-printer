@@ -89,6 +89,7 @@ public class TunxReaderTests
         var t = f.ToTournament(1);
         Assert.Equal("Deneme Açık Turnuvası", t.Name);
         Assert.Equal("A Kategorisi", f.Category);
+        Assert.Equal("28.11.2026", f.DateRange);   // sentetik dosyada bitiş tarihi yok: tek gün
         Assert.Equal("28.11.2026", t.Date);
         Assert.Equal(new[] { 1, 2, 3 }, t.Pairings.Select(p => p.Board));
         Assert.Equal("OYUNCU04, Deneme", t.Pairings[0].White.Name);
@@ -96,6 +97,17 @@ public class TunxReaderTests
         Assert.Equal(1, t.Pairings[0].Black!.StartNo);
         Assert.Equal(1999, t.Pairings[0].Black!.Rating);
         Assert.Equal("Kulüp", t.Pairings[0].White.Club);
+    }
+
+    [Fact]
+    public void TwoDayTournament_GivesADateRange()
+    {
+        var data = Build(6, Sample, date: 20261128);
+        int cfg = data.AsSpan().IndexOf(new byte[] { 0x95, 0xFF, 0x89, 0x44 }) + 4;
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(cfg + 0x4B), 20261129);
+        var f = TunxReader.Parse(data);
+        Assert.Equal("28.11.2026 - 29.11.2026", f.DateRange);
+        Assert.Equal(2, NotasyonOtomasyonu.Core.TournamentDates.Parse(f.DateRange).Count);   // iki gün de seçilebilir
     }
 
     [Fact]

@@ -16,7 +16,10 @@ public partial class MainForm
     private GroupBox grpFolder = null!;
     private TextBox _txtFolder = null!;
     private FlowLayoutPanel _flowFolderCats = null!, _flowFolderRounds = null!;
-    private Label _lblFolderCats = null!, _lblFolderRounds = null!, _lblFolderState = null!;
+    private Label _lblFolderCats = null!, _lblFolderRounds = null!, _lblFolderState = null!, _lblFolderTitle = null!;
+    private LinkLabel _lnkFolderRename = null!;
+    private Button _btnFolderDir = null!;
+    private bool _folderSelRemoved;           // seçili kategorinin dosyası silindi: kendiliğinden başka kategoriye geçilmez
     private CheckBox _chkFollowLast = null!;
     private SwissManagerFolder? _folder;
     private string? _folderSel;              // seçili dosyanın yolu
@@ -51,13 +54,17 @@ public partial class MainForm
             Anchor = grpFile.Anchor,
             Visible = false
         };
-        var lblDir = new Label { AutoSize = true, Text = "Klasör:", Location = new Point(12, 28) };
-        _txtFolder = new TextBox { ReadOnly = true, Location = new Point(70, 24), Size = new Size(320, 25), AccessibleName = "Swiss-Manager klasörü yolu" };
-        var btnDir = new Button { Text = "Klasör seç…", Location = new Point(396, 22), Size = new Size(120, 29) };
-        Icons.Set(btnDir, Ico.Folder);
-        btnDir.Click += (_, _) => ChooseFolder();
-        _lblFolderCats = new Label { AutoSize = true, Text = "Kategori:", Location = new Point(12, 64), Font = new Font("Segoe UI", 9.75F, FontStyle.Bold) };
-        _flowFolderCats = new FlowLayoutPanel { Location = new Point(96, 58), Size = new Size(420, 38), AutoScroll = true, WrapContents = true, AccessibleName = "Swiss-Manager kategorileri" };
+        var lblDir = new Label { AutoSize = true, Text = "1) Klasör:", Location = new Point(12, 27), Font = new Font("Segoe UI", 9.75F, FontStyle.Bold) };
+        _txtFolder = new TextBox { ReadOnly = true, Location = new Point(96, 24), Size = new Size(294, 25), AccessibleName = "Swiss-Manager klasörü yolu" };
+        _btnFolderDir = new Button { Text = "Klasör seç…", Location = new Point(396, 22), Size = new Size(120, 29) };
+        Icons.Set(_btnFolderDir, Ico.Folder);
+        _btnFolderDir.Click += (_, _) => ChooseFolder();
+        // Ana turnuva: klasörün adı (değiştirilebilir) — chess-results'taki turnuva satırı gibi.
+        _lblFolderTitle = new Label { AutoSize = true, Text = "", Location = new Point(12, 58), Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), ForeColor = ThGreenDark, AccessibleName = "Ana turnuva" };
+        _lnkFolderRename = new LinkLabel { AutoSize = true, Text = "adı değiştir", Location = new Point(300, 61), LinkBehavior = LinkBehavior.HoverUnderline, LinkColor = ThGreenDark, ActiveLinkColor = ThGreenDark, Visible = false };
+        _lnkFolderRename.LinkClicked += (_, _) => RenameFolderTitle();
+        _lblFolderCats = new Label { AutoSize = true, Text = "2) Kategori:", Location = new Point(12, 94), Font = new Font("Segoe UI", 9.75F, FontStyle.Bold) };
+        _flowFolderCats = new FlowLayoutPanel { Location = new Point(96, 88), Size = new Size(420, 38), AutoScroll = true, WrapContents = true, AccessibleName = "Swiss-Manager kategorileri" };
         _lblFolderRounds = new Label { AutoSize = true, Text = "Tur:", Location = new Point(12, 104) };
         _flowFolderRounds = new FlowLayoutPanel { Location = new Point(96, 98), Size = new Size(290, 38), AutoScroll = true, WrapContents = true, AccessibleName = "Swiss-Manager turları" };
         _chkFollowLast = new CheckBox { AutoSize = true, Text = "Son turu izle", Location = new Point(396, 104) };
@@ -70,9 +77,66 @@ public partial class MainForm
             SaveConfig();
         };
         _lblFolderState = new Label { AutoSize = false, Location = new Point(12, 140), Size = new Size(504, 34), ForeColor = Color.FromArgb(90, 90, 90), Font = new Font("Segoe UI", 8.5F) };
-        grpFolder.Controls.AddRange(new Control[] { lblDir, _txtFolder, btnDir, _lblFolderCats, _flowFolderCats, _lblFolderRounds, _flowFolderRounds, _chkFollowLast, _lblFolderState });
+        grpFolder.Controls.AddRange(new Control[] { lblDir, _txtFolder, _btnFolderDir, _lblFolderTitle, _lnkFolderRename, _lblFolderCats, _flowFolderCats, _lblFolderRounds, _flowFolderRounds, _chkFollowLast, _lblFolderState });
         Controls.Add(grpFolder);
         FormClosed += (_, _) => _folder?.Dispose();
+    }
+
+    /// <summary>Kullanıcı kaynağı "Swiss-Manager klasörü" yaptı ama henüz klasör seçmedi: seçim penceresi hemen açılır.</summary>
+    private void PromptFolderIfNone()
+    {
+        if (!Visible || _folder is not null) return;
+        var dir = _config.Online.SwissManagerFolder;
+        if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir)) return;
+        BeginInvoke(new Action(() => { if (rbFolder.Checked && _folder is null) ChooseFolder(); }));
+    }
+
+    /// <summary>Ana turnuva adı: kullanıcı değiştirdiyse o, yoksa klasörün adı ("Cumhuriyet_Kupasi" → "Cumhuriyet Kupasi").</summary>
+    private string FolderMainTitle(string dir)
+        => _config.Online.SwissManagerTitles.TryGetValue(Path.GetFullPath(dir), out var t) && !string.IsNullOrWhiteSpace(t)
+            ? t : Pretty(new DirectoryInfo(dir).Name);
+
+    private static string Pretty(string s) => string.Join(" ", s.Replace('_', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>Ana turnuva adını değiştirir (bu klasör için hatırlanır; kâğıttaki turnuva adı da olur).</summary>
+    private void RenameFolderTitle()
+    {
+        if (_folder is null) return;
+        var cur = FolderMainTitle(_folder.Dir);
+        using var f = new Form
+        {
+            Text = "Ana turnuva adı", FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
+            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(UiScale.Px(460), UiScale.Px(112)), Icon = Icon, ShowInTaskbar = false
+        };
+        var box = new TextBox { Text = cur, Location = new Point(UiScale.Px(12), UiScale.Px(34)), Width = UiScale.Px(436), AccessibleName = "Ana turnuva adı" };
+        var hint = new Label { AutoSize = true, Text = "Notasyon kâğıtlarına basılacak turnuva adı (boş bırakılırsa klasörün adı):", Location = new Point(UiScale.Px(12), UiScale.Px(10)) };
+        var ok = new Button { Text = "Kaydet", DialogResult = DialogResult.OK, Location = new Point(UiScale.Px(266), UiScale.Px(72)), Size = new Size(UiScale.Px(88), UiScale.Px(30)) };
+        var cancel = new Button { Text = "Vazgeç", DialogResult = DialogResult.Cancel, Location = new Point(UiScale.Px(360), UiScale.Px(72)), Size = new Size(UiScale.Px(88), UiScale.Px(30)) };
+        f.Controls.AddRange(new Control[] { hint, box, ok, cancel });
+        f.AcceptButton = ok; f.CancelButton = cancel;
+        if (f.ShowDialog(this) != DialogResult.OK) return;
+        var name = box.Text.Trim();
+        var key = Path.GetFullPath(_folder.Dir);
+        if (name.Length == 0 || name == Pretty(new DirectoryInfo(_folder.Dir).Name)) _config.Online.SwissManagerTitles.Remove(key);
+        else _config.Online.SwissManagerTitles[key] = name;
+        _config.Tournament.ManualOverride = false;   // ana turnuva adı kâğıda gitsin
+        ApplyFolderTitle();
+        SaveConfig();
+    }
+
+    /// <summary>Ana turnuva satırını ve (elle değiştirilmediyse) kâğıttaki turnuva adını günceller.</summary>
+    private void ApplyFolderTitle()
+    {
+        bool has = _folder is not null;
+        _lblFolderTitle.Text = has ? FolderMainTitle(_folder!.Dir) : "";
+        _lnkFolderRename.Visible = has;
+        _lnkFolderRename.Left = _lblFolderTitle.Right + UiScale.Px(8);
+        _btnFolderDir.Text = has ? "Klasör değiştir" : "Klasör seç…";
+        if (has && !_config.Tournament.ManualOverride)
+        {
+            _config.Tournament.Name = _lblFolderTitle.Text;
+            UpdateInfoLabel();
+        }
     }
 
     /// <summary>Ayarlardan: kayıtlı klasör ve seçenekler (kaynak "Klasör" ise klasör açılır).</summary>
@@ -105,14 +169,24 @@ public partial class MainForm
     /// <summary>Klasörü açar ve tarar (önceki izleme kapatılır).</summary>
     internal async Task OpenFolderAsync(string dir)
     {
+        bool sameFolder = _folder is not null && string.Equals(_folder.Dir, Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase);
         _folder?.Dispose();
         _folder = null;
         _folderSel = null;
+        _folderSelRemoved = false;
         _folderTournament = null;
         _txtFolder.Text = dir;
         try { _folder = new SwissManagerFolder(dir, SynchronizationContext.Current); }
-        catch (Exception ex) { SetFolderState("Klasör açılamadı: " + ex.Message, warn: true); RebuildFolderCategories(); return; }
+        catch (Exception ex)
+        {
+            ApplyFolderTitle();
+            SetFolderState("Klasör açılamadı: " + ex.Message + " (USB bellek ya da ağ klasörü bağlı mı?) Klasör değiştir ile yeniden seçebilirsiniz.", warn: true);
+            RebuildFolderCategories();
+            return;
+        }
+        if (!sameFolder && !string.Equals(_config.Online.SwissManagerFolder, dir, StringComparison.OrdinalIgnoreCase)) _config.Tournament.ManualOverride = false;
         _folder.Changed += OnFolderChanged;
+        ApplyFolderTitle();
         SetFolderState("Klasör okunuyor…");
         var folder = _folder;
         await folder.RescanAsync();
@@ -124,13 +198,21 @@ public partial class MainForm
     private void OnFolderChanged(object? sender, FolderChange change)
     {
         if (sender != _folder || IsDisposed) return;
+        if (change.Rescanned && !_folder.Available)
+        {
+            SetFolderState("Klasöre şu an erişilemiyor (USB bellek çıkarıldı ya da ağ bağlantısı koptu). Bağlantı gelince liste " +
+                           "kendiliğinden yenilenir; bu sırada baskı bekletilir.", warn: true);
+            if (rbFolder.Checked && !_busy) btnPrint.Enabled = btnPdf.Enabled = false;
+            return;
+        }
         if (change.Rescanned) { RebuildFolderCategories(); return; }
         if (change.Removed)
         {
             if (string.Equals(_folderSel, change.Path, StringComparison.OrdinalIgnoreCase))
             {
-                Log($"Uyarı: {Path.GetFileName(change.Path)} klasörden silindi ya da taşındı.");
+                Log($"Uyarı: {Path.GetFileName(change.Path)} klasörden silindi ya da taşındı; listedeki tablo kaldırıldı.");
                 _folderSel = null;
+                _folderSelRemoved = true;   // kendiliğinden başka kategoriye geçme: yanlış kategori basılmasın
             }
             RebuildFolderCategories();
             return;
@@ -142,9 +224,8 @@ public partial class MainForm
             return;
         }
         // içerik değişti (ya da değişmek üzere: bekliyor)
-        UpdateFolderButton(change.Path);
+        if (!UpdateFolderButton(change.Path)) { RebuildFolderCategories(); return; }   // yeni dosya: düğmesi eklensin
         if (string.Equals(_folderSel, change.Path, StringComparison.OrdinalIgnoreCase)) RefreshSelectedFolderFile(resetRound: false);
-        else if (_folder.Get(change.Path) is null) RebuildFolderCategories();
     }
 
     /// <summary>Kategori düğmeleri: her .TUNx bir kategori (ad dosyadaki turnuva adı; aynı adlar dosya adıyla ayrılır).</summary>
@@ -152,10 +233,12 @@ public partial class MainForm
     {
         _folderLoading = true;
         _flowFolderCats.Controls.Clear();
-        var entries = _folder?.Entries ?? Array.Empty<TunxEntry>();
+        // Gezgin'deki gibi sayı duyarlı sıra: 8 Yaş, 10 Yaş, 12 Yaş, Açık
+        var entries = (_folder?.Entries ?? Array.Empty<TunxEntry>()).OrderBy(e => FolderTitle(e), NaturalOrder.Instance).ToList();
         var prefer = _folderSel
-            ?? entries.FirstOrDefault(e => string.Equals(e.FileName, _config.Online.SwissManagerFile, StringComparison.OrdinalIgnoreCase))?.Path
-            ?? entries.FirstOrDefault()?.Path;
+            ?? (_folderSelRemoved ? null
+                : entries.FirstOrDefault(e => string.Equals(e.FileName, _config.Online.SwissManagerFile, StringComparison.OrdinalIgnoreCase))?.Path
+                  ?? entries.FirstOrDefault()?.Path);
         foreach (var e in entries)
         {
             var rb = MakeToggle(FolderButtonText(e, entries), e.Path);
@@ -165,7 +248,14 @@ public partial class MainForm
         }
         _folderLoading = false;
         _folderSel = entries.Any(e => string.Equals(e.Path, prefer, StringComparison.OrdinalIgnoreCase)) ? prefer : null;
-        if (entries.Count == 0)
+        if (entries.Count > 0 && _folderSel is null && _folderSelRemoved)
+        {
+            _flowFolderRounds.Controls.Clear();
+            _folderTournament = null;
+            if (rbFolder.Checked) ShowPairings(null);
+            SetFolderState("Seçili kategorinin dosyası klasörden silindi ya da taşındı. Devam etmek için bir kategori seçin.", warn: true);
+        }
+        else if (entries.Count == 0)
         {
             _flowFolderRounds.Controls.Clear();
             _folderTournament = null;
@@ -178,32 +268,45 @@ public partial class MainForm
 
     /// <summary>Kategori düğmesi: Swiss-Manager'daki kategori adı kısa hâliyle ("A Kategorisi" → "A"); yoksa turnuva ya da dosya adı.</summary>
     private static string FolderTitle(TunxEntry e)
-        => e.File?.Category is { Length: > 0 } c ? EventGrouping.ShortCategory(c)
-         : e.File?.Name is { Length: > 0 } n ? n : Path.GetFileNameWithoutExtension(e.Path);
+        => e.File?.Category is { Length: > 0 } c ? EventGrouping.ShortCategory(c) : FileTitle(e.Path);
+
+    /// <summary>Kategori adı dosyada yoksa dosya adı: "acik_kategori_1552774.TUNX" → "acik kategori" (sondaki chess-results no atılır).</summary>
+    private static string FileTitle(string path)
+    {
+        var words = Pretty(Path.GetFileNameWithoutExtension(path)).Split(' ').ToList();
+        if (words.Count > 1 && words[^1].Length >= 6 && words[^1].All(char.IsDigit)) words.RemoveAt(words.Count - 1);
+        return string.Join(" ", words);
+    }
 
     private static string FolderButtonText(TunxEntry e, IReadOnlyList<TunxEntry> all)
     {
         var title = FolderTitle(e);
         if (all.Count(x => FolderTitle(x) == title) > 1) title += $" ({Path.GetFileNameWithoutExtension(e.Path)})";
         var mark = e.Pending ? "⟳ " : e.Error is not null ? "⚠ " : "";
-        return mark + title;
+        var round = e.File is { LastRound: > 0 } f ? $" · T{f.LastRound}" : " · —";   // chess-results kısayolu gibi: son eşli tur
+        return mark + title + round;
     }
 
-    private void UpdateFolderButton(string path)
+    /// <summary>Tek kategorinin düğmesini günceller (öbür kategoriler ve seçim yerinde kalır). false = düğmesi yok (yeni dosya).</summary>
+    private bool UpdateFolderButton(string path)
     {
         var entries = _folder?.Entries ?? Array.Empty<TunxEntry>();
         var e = entries.FirstOrDefault(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
         var rb = _flowFolderCats.Controls.OfType<RadioButton>().FirstOrDefault(r => string.Equals(r.Tag as string, path, StringComparison.OrdinalIgnoreCase));
-        if (e is null || rb is null) return;
-        rb.Text = FolderButtonText(e, entries);
+        if (e is null || rb is null) return false;
+        var text = FolderButtonText(e, entries);
+        if (rb.Text != text) { rb.Text = text; RelayoutLeft(); }
+        return true;
     }
 
     private void folderCategory_CheckedChanged(object? sender, EventArgs e)
     {
         if (_folderLoading || sender is not RadioButton { Checked: true, Tag: string path }) return;
         _folderSel = path;
+        _folderSelRemoved = false;
         _folderRound = 0;
-        _config.Online.SwissManagerFile = Path.GetFileName(path);
+        _config.Online.SwissManagerFile = Path.GetFileName(path);   // klasör yeniden açılınca bu kategori seçili gelir
+        SaveConfig();
         RefreshSelectedFolderFile(resetRound: true);
     }
 
@@ -272,11 +375,10 @@ public partial class MainForm
             t = StampCategory(t, e.File.Category.Length > 0 ? EventGrouping.ShortCategory(e.File.Category) : null);
             _folderTournament = t;
             _folderShownReadAt = e.ReadAt;
-            if (!_config.Tournament.ManualOverride && !string.IsNullOrWhiteSpace(e.File.Name))
+            if (!_config.Tournament.ManualOverride)
             {
-                _config.Tournament.Name = EventGrouping.BaseName(e.File.Name);
-                if (e.File.Date is { } d) ApplyAutoDate(d);
-                UpdateInfoLabel();
+                if (e.File.DateRange is { } d) ApplyAutoDate(d);   // bugün turnuva günüyse o gün, değilse ilk gün
+                ApplyFolderTitle();   // turnuva adı: ana turnuva (klasör) adı
             }
             if (rbFolder.Checked) ShowPairings(t);
         }
@@ -315,6 +417,7 @@ public partial class MainForm
     {
         if (!rbFolder.Checked) return null;
         if (_folder is null) return "Önce Swiss-Manager turnuva klasörünü seçin.";
+        if (!_folder.Available) return "Klasöre şu an erişilemiyor (USB bellek ya da ağ bağlantısı); bağlantı gelince yeniden deneyin.";
         if (_folderSel is null) return "Kategori seçin.";
         var e = _folder.Get(_folderSel);
         if (e is null) return "Seçili turnuva dosyası klasörde yok (silinmiş ya da taşınmış).";
@@ -337,6 +440,8 @@ public partial class MainForm
     private void LayoutFolderGroup()
     {
         if (grpFolder is null || !grpFolder.Visible) return;
+        _lnkFolderRename.Left = _lblFolderTitle.Right + UiScale.Px(8);
+        _lnkFolderRename.Top = _lblFolderTitle.Top + UiScale.Px(3);
         FitFlow(_flowFolderCats);
         _flowFolderRounds.Top = _flowFolderCats.Bottom + UiScale.Px(4);
         FitFlow(_flowFolderRounds);
@@ -344,6 +449,15 @@ public partial class MainForm
         _chkFollowLast.Top = _flowFolderRounds.Top + UiScale.Px(4);
         _lblFolderState.Top = _flowFolderRounds.Bottom + UiScale.Px(4);
         grpFolder.Height = _lblFolderState.Bottom + UiScale.Px(8);
+    }
+
+    /// <summary>Windows Gezgini'nin sayı duyarlı karşılaştırması ("8 Yaş" &lt; "10 Yaş").</summary>
+    private sealed class NaturalOrder : IComparer<string>
+    {
+        public static readonly NaturalOrder Instance = new();
+        [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int StrCmpLogicalW(string a, string b);
+        public int Compare(string? a, string? b) => StrCmpLogicalW(a ?? "", b ?? "");
     }
 
     /// <summary>Etkin kaynağın tablosu.</summary>

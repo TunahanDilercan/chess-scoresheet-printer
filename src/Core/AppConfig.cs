@@ -489,6 +489,9 @@ public sealed class OnlineConfig
     /// <summary>Son tura bakılıyorsa Swiss-Manager yeni turu kaydedince o tura geçilir.</summary>
     public bool FollowLastRound { get; set; } = true;
 
+    /// <summary>Klasörlerin ana turnuva adı (kullanıcı değiştirdiyse; anahtar klasör yolu). Yoksa klasörün adı.</summary>
+    public Dictionary<string, string> SwissManagerTitles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// "kategoriTnr:tur" → işareti KALDIRILMIŞ masalar. Seçimler baskıdan ve program kapanıp
     /// açıldıktan sonra da korunur (en son 400 kategori/tur tutulur).

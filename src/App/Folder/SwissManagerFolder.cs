@@ -39,6 +39,12 @@ public sealed class SwissManagerFolder : IDisposable
     /// <summary>Değişiklik (arayüz iş parçacığında, bağlam verildiyse).</summary>
     public event EventHandler<FolderChange>? Changed;
 
+    /// <summary>Klasöre erişilebiliyor mu (USB çıkarıldı, ağ koptu → false; son okunanlar korunur).</summary>
+    public bool Available { get; private set; } = true;
+
+    /// <summary>Silinmiş görünen dosya için ikinci bakıştan önceki bekleme (kaydederken sil + yeniden oluştur).</summary>
+    internal static TimeSpan DeleteGrace = TimeSpan.FromMilliseconds(600);
+
     /// <summary>Toplam dosya okuma sayısı (bildirimlerin birleştirildiğini sınamak için).</summary>
     public int Reads => Volatile.Read(ref _reads);
     private int _reads;
@@ -64,7 +70,7 @@ public sealed class SwissManagerFolder : IDisposable
             _watcher.Filters.Add("*.tunx");
             _watcher.Changed += (_, e) => Touch(e.FullPath);
             _watcher.Created += (_, e) => Touch(e.FullPath);
-            _watcher.Deleted += (_, e) => Remove(e.FullPath);
+            _watcher.Deleted += (_, e) => Touch(e.FullPath);   // kaydederken silip yeniden yazılabilir: okuma anında karar verilir
             _watcher.Renamed += (_, e) => Renamed(e.OldFullPath, e.FullPath);
             _watcher.Error += (_, _) => _ = RescanAsync();   // bildirim taştı: baştan tara
             _watcher.EnableRaisingEvents = true;
@@ -95,6 +101,14 @@ public sealed class SwissManagerFolder : IDisposable
     /// <summary>Klasörü baştan tarar ve bütün dosyaları yeniden okur (ilk açılış, F5).</summary>
     public async Task RescanAsync()
     {
+        if (!Directory.Exists(Dir))
+        {
+            // Klasöre erişilemiyor: son okunan veriler korunur, kategoriler silinmez.
+            Available = false;
+            Raise(new FolderChange(Dir, Rescanned: true));
+            return;
+        }
+        Available = true;
         var files = ListFiles().ToList();
         lock (_gate)
         {
@@ -145,6 +159,8 @@ public sealed class SwissManagerFolder : IDisposable
 
     private void Renamed(string oldPath, string newPath)
     {
+        if (IsTunx(oldPath) && !IsTunx(newPath)) { Touch(oldPath); return; }   // ör. yedeğe çevrildi; yerine yenisi gelebilir
+        if (!IsTunx(oldPath)) { Touch(newPath); return; }                       // geçici dosyadan yerine kondu
         TunxEntry? moved = null;
         lock (_gate)
         {
@@ -162,6 +178,12 @@ public sealed class SwissManagerFolder : IDisposable
     internal void PollOnce()
     {
         if (_disposed) return;
+        if (!Directory.Exists(Dir))
+        {
+            if (Available) { Available = false; Raise(new FolderChange(Dir, Rescanned: true)); }
+            return;
+        }
+        if (!Available) { _ = RescanAsync(); return; }   // erişim geri geldi: baştan tara
         var files = ListFiles().ToList();
         List<string> gone, changed = new();
         lock (_gate)
@@ -175,7 +197,7 @@ public sealed class SwissManagerFolder : IDisposable
                     if (!_timers.ContainsKey(f)) changed.Add(f);
             }
         }
-        foreach (var g in gone) Remove(g);
+        foreach (var g in gone) Touch(g);      // silinme okuma anında doğrulanır
         foreach (var c in changed) Touch(c);
     }
 
@@ -190,15 +212,20 @@ public sealed class SwissManagerFolder : IDisposable
             try
             {
                 var fi = new FileInfo(path);
-                if (!fi.Exists) { Remove(path); return; }
+                if (!fi.Exists)
+                {
+                    await Task.Delay(DeleteGrace).ConfigureAwait(false);   // kaydederken silinip yeniden yazılıyor olabilir
+                    fi = new FileInfo(path);
+                    if (!fi.Exists) { if (Directory.Exists(Dir)) Remove(path); return; }
+                }
                 var s = (fi.Length, fi.LastWriteTimeUtc);
+                stamp = s;
                 Interlocked.Increment(ref _reads);
                 file = TunxReader.Read(path);
-                stamp = s;
                 error = null;
                 break;
             }
-            catch (FileNotFoundException) { Remove(path); return; }
+            catch (FileNotFoundException) when (attempt < RetryDelays.Length) { await Task.Delay(RetryDelays[attempt]).ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ParseException)
             {
                 error = ex.Message;   // yarım yazılmış dosya da ParseException verebilir: biraz bekleyip yeniden dene
@@ -213,7 +240,7 @@ public sealed class SwissManagerFolder : IDisposable
             _entries[path] = file is not null
                 ? cur with { File = file, Error = null, Pending = stillWaiting, ReadAt = DateTime.Now }
                 : cur with { Error = error, Pending = stillWaiting };
-            if (stamp is { } st) _stamps[path] = st;
+            if (stamp is { } st) _stamps[path] = st;   // okunamasa da: dosya değişmedikçe yeniden denenmez
         }
     }
 

@@ -437,8 +437,11 @@ public partial class MainForm : Form
 
     private void source_CheckedChanged(object? sender, EventArgs e)
     {
-        if (_loading) return;
+        if (_loading || sender is RadioButton { Checked: false }) return;
         UpdateSourceVisibility();
+        UpdateConfigFromUi();   // kaynak hemen kaydedilir (program beklenmedik kapansa da açılışta aynı kaynak gelir)
+        SaveConfig();
+        if (sender == rbFolder && rbFolder.Checked) PromptFolderIfNone();   // klasör hiç seçilmediyse hemen sor
     }
 
     private void UpdateSourceVisibility()
@@ -1341,11 +1344,11 @@ public partial class MainForm : Form
         if (e.Control && e.KeyCode == Keys.P && btnPrint.Enabled) { e.SuppressKeyPress = true; btnPrint.PerformClick(); }
         else if (e.Control && e.KeyCode == Keys.Q) { e.SuppressKeyPress = true; OpenPrintQueue(); } // yazdırma sırası
         else if (e.KeyCode == Keys.F5 && rbOnline.Checked && btnSync.Enabled) { e.SuppressKeyPress = true; btnSync.PerformClick(); }
-        else if (e.KeyCode == Keys.F5 && rbFolder.Checked && _folder is { } folder)
+        else if (e.KeyCode == Keys.F5 && rbFolder.Checked)
         {
-            e.SuppressKeyPress = true;   // klasörü baştan tara
-            SetFolderState("Klasör yeniden taranıyor…");
-            _ = folder.RescanAsync();
+            e.SuppressKeyPress = true;   // klasörü baştan tara (açılamamışsa yeniden açmayı dene: USB sonradan takıldı)
+            if (_folder is { } folder) { SetFolderState("Klasör yeniden taranıyor…"); _ = folder.RescanAsync(); }
+            else if (_config.Online.SwissManagerFolder is { Length: > 0 } dir) _ = OpenFolderAsync(dir);
         }
         else if (e.Control && e.KeyCode is Keys.E or Keys.R && !_busy && _gridTournament is not null)
         {

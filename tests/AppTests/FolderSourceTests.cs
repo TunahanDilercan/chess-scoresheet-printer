@@ -20,13 +20,13 @@ public sealed class FolderSourceTests : IDisposable
 
     private static readonly (ushort, ushort, ushort)[] Two = TunxSamples.Three.Take(7).ToArray();
 
-    private static void OnSta(Action<MainForm> body)
+    private static void OnSta(Action<MainForm> body, string? configDir = null)
     {
         Exception? error = null;
         var t = new Thread(() =>
         {
             var prior = Environment.GetEnvironmentVariable("CSP_CONFIG_DIR");
-            Environment.SetEnvironmentVariable("CSP_CONFIG_DIR", Path.Combine(AppContext.BaseDirectory, "folder-ui-config", Guid.NewGuid().ToString("N")));
+            Environment.SetEnvironmentVariable("CSP_CONFIG_DIR", configDir ?? Path.Combine(AppContext.BaseDirectory, "folder-ui-config", Guid.NewGuid().ToString("N")));
             try
             {
                 SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
@@ -84,7 +84,7 @@ public sealed class FolderSourceTests : IDisposable
         OnSta(app =>
         {
             Open(app, _dir);
-            Assert.Equal(new[] { "A", "B" }, Cats(app).Select(c => c.Text));
+            Assert.Equal(new[] { "A · T3", "B · T2" }, Cats(app).Select(c => c.Text));   // chess-results kısayolu gibi
             Assert.Equal(3, Rounds(app).Count);
             Assert.Equal(3, Grid(app)!.RoundNo);                 // varsayılan: son eşli tur
             Assert.Null(Blocked(app));
@@ -178,6 +178,155 @@ public sealed class FolderSourceTests : IDisposable
             Pump(() => Cats(app).Count == 1, what: "silme");
             Assert.DoesNotContain(Grid(app)?.Pairings ?? new List<Pairing>(), p => p.Category == "B");   // silinen dosyanın tablosu kalmadı
             Assert.Equal(a, (string)Cats(app)[0].Tag!);
+        });
+    }
+
+    private static string Title(MainForm app) => F<Label>(app, "_lblFolderTitle").Text;
+    private static AppConfig Cfg(MainForm app) => F<AppConfig>(app, "_config");
+
+    [Fact]
+    public void MainTitle_IsFolderName_Renamable_PrintedAsTournamentName()
+    {
+        var cup = Path.Combine(_dir, "Cumhuriyet_Kupasi");
+        Directory.CreateDirectory(cup);
+        File.WriteAllBytes(Path.Combine(cup, "8_yas.TUNX"), TunxSamples.Build(6, TunxSamples.Three, name: "Dosyadaki Ad", category: "8 Yaş"));
+        OnSta(app =>
+        {
+            Open(app, cup);
+            Assert.Equal("Cumhuriyet Kupasi", Title(app));
+            Assert.Equal("Cumhuriyet Kupasi", ((Tournament)Call(app, "BuildTournament")!).Name);   // kâğıttaki turnuva adı
+            Assert.Equal("Klasör değiştir", F<Button>(app, "_btnFolderDir").Text);
+            Cfg(app).Online.SwissManagerTitles[Path.GetFullPath(cup)] = "Cumhuriyet Kupası 2026";
+            Call(app, "ApplyFolderTitle");
+            Assert.Equal("Cumhuriyet Kupası 2026", Title(app));
+            Assert.Equal("Cumhuriyet Kupası 2026", ((Tournament)Call(app, "BuildTournament")!).Name);
+        });
+    }
+
+    [Fact]
+    public void SavingAnotherCategory_UpdatesOnlyItsButton_SelectionStays()
+    {
+        Put("8_yas.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "8 Yaş"));
+        var acik = Put("acik.TUNX", TunxSamples.Build(6, Two, category: "Açık Kategori"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            Assert.Equal(new[] { "8 Yaş · T3", "Açık · T2" }, Cats(app).Select(c => c.Text));
+            Cats(app)[0].Checked = true;                // 8 Yaş'a bakılıyor
+            Rounds(app)[1].Checked = true;              // 2. tur
+            File.WriteAllBytes(acik, TunxSamples.Build(6, TunxSamples.Three, category: "Açık Kategori"));   // Açık'ta 3. tur kaydedildi
+            Pump(() => Cats(app)[1].Text == "Açık · T3", what: "Açık · T3");
+            Assert.True(Cats(app)[0].Checked);          // seçim yerinde
+            Assert.Equal(2, Grid(app)!.RoundNo);
+            Assert.All(Grid(app)!.Pairings, p => Assert.Equal("8 Yaş", p.Category));
+        });
+    }
+
+    [Fact]
+    public void NewFileInFolder_GetsAButton()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            Assert.Single(Cats(app));
+            Put("b.TUNX", TunxSamples.Build(6, Two, category: "B Kategorisi"));
+            Pump(() => Cats(app).Count == 2 && Cats(app)[1].Text == "B · T2", what: "yeni kategori düğmesi (okunuyor → B · T2)");
+            Assert.Equal("B · T2", Cats(app)[1].Text);
+            Assert.True(Cats(app)[0].Checked);   // seçim değişmedi
+        });
+    }
+
+    [Fact]
+    public void SelectedFileDeleted_DoesNotJumpToAnotherCategory()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi"));
+        var b = Put("b.TUNX", TunxSamples.Build(6, Two, category: "B Kategorisi"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            Cats(app)[1].Checked = true;
+            File.Delete(b);
+            Pump(() => Cats(app).Count == 1, what: "silme");
+            Assert.False(Cats(app)[0].Checked);          // A kendiliğinden seçilmedi
+            Assert.Null(Grid(app));
+            Assert.Equal("Kategori seçin.", Blocked(app));
+            Cats(app)[0].Checked = true;
+            Assert.Null(Blocked(app));
+        });
+    }
+
+    [Fact]
+    public void FolderAndCategory_AreRememberedAfterRestart()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi"));
+        Put("b.TUNX", TunxSamples.Build(6, Two, category: "B Kategorisi"));
+        var cfg = Path.Combine(AppContext.BaseDirectory, "folder-ui-config", Guid.NewGuid().ToString("N"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            Cfg(app).Online.SwissManagerFolder = _dir;   // klasör seçme penceresinin yaptığı
+            Cats(app)[1].Checked = true;                 // B
+            Call(app, "UpdateConfigFromUi");
+            Call(app, "SaveConfig");
+        }, cfg);
+        OnSta(app =>
+        {
+            Assert.True(F<RadioButton>(app, "rbFolder").Checked);
+            Pump(() => Cats(app).Count == 2 && Grid(app) is not null, what: "açılışta klasör");
+            Assert.True(Cats(app)[1].Checked);
+            Assert.All(Grid(app)!.Pairings, p => Assert.Equal("B", p.Category));
+        }, cfg);
+    }
+
+    [Fact]
+    public void SelectedFile_SavedByDeleteAndRecreate_KeepsSelection()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi"));
+        var b = Put("b.TUNX", TunxSamples.Build(6, Two, category: "B Kategorisi"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            Cats(app)[1].Checked = true;
+            File.Delete(b);
+            Thread.Sleep(100);
+            File.WriteAllBytes(b, TunxSamples.Build(6, TunxSamples.Three, category: "B Kategorisi"));
+            Pump(() => Cats(app).Count == 2 && Cats(app)[1].Text == "B · T3" && Blocked(app) is null, what: "kayıt sonrası");
+            Assert.True(Cats(app)[1].Checked);
+            Assert.All(Grid(app)!.Pairings, p => Assert.Equal("B", p.Category));
+        });
+    }
+
+    [Fact]
+    public void ListShortcut_UsesTheTableRound_NotTheFileSpinner()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            F<NumericUpDown>(app, "numRound").Value = 1;   // dosya kaynağının tur kutusu
+            Assert.Equal(3, ((Tournament)Call(app, "GridListTournament")!).RoundNo);
+        });
+    }
+
+    [Fact]
+    public void FolderUnavailable_BlocksPrint()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            var away = _dir + "-cikarildi";
+            Directory.Move(_dir, away);
+            try
+            {
+                Folder(app).PollOnce();
+                Pump(() => Blocked(app) is { } b && b.Contains("erişilemiyor"), what: "erişim yok");
+                Assert.NotNull(Grid(app));   // son tablo ekranda
+            }
+            finally { Directory.Move(away, _dir); }
+            Folder(app).PollOnce();
+            Pump(() => Blocked(app) is null, what: "erişim geri geldi");
         });
     }
 }
