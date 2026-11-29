@@ -115,10 +115,16 @@ public partial class MainForm
 
     private Button? _btnPrinter, _btnQueue, _btnStopPrint;
 
-    /// <summary>Programın gönderdiği, yazdırma sırasında bekleyen işleri siler.</summary>
-    private void StopPrinting()
+    /// <summary>Programın gönderdiği, yazdırma sırasında bekleyen işleri siler (arka planda: ağ yazıcısında pencere donmaz).</summary>
+    private async void StopPrinting()
     {
-        var (n, problem) = Overlay.PrintJobs.CancelPending();
+        if (_btnStopPrint is { Enabled: false }) return;
+        if (_btnStopPrint is not null) _btnStopPrint.Enabled = false;
+        (int, string?) result;
+        try { result = await Task.Run(Overlay.PrintJobs.CancelPending); }
+        finally { if (_btnStopPrint is { IsDisposed: false }) _btnStopPrint.Enabled = true; }
+        if (IsDisposed) return;
+        var (n, problem) = result;
         if (problem is not null) Log("Uyarı: yazdırma durdurulurken: " + problem);
         SetStatus(n > 0 ? $"■ Yazdırma durduruldu: bekleyen {n} iş iptal edildi."
                         : problem is null ? "Bekleyen yazdırma işi yok (gönderilenler basılmış ya da sıradan çıkmış)." : "Yazdırma durdurulamadı: " + problem,

@@ -33,26 +33,43 @@ public class PrintStopTests
     private static bool HasPdf() => PrinterSettings.InstalledPrinters.Cast<string>().Contains(Pdf);
 
     [Fact]
-    public void Stop_DeletesOurPendingJob_LeavesOthers()
+    public void Track_AddsUniqueToken_OnlyOnce()
+    {
+        var a = PrintJobs.Track(Pdf, "Masa kartları");
+        var b = PrintJobs.Track(Pdf, "Masa kartları");
+        Assert.Matches(@"^Masa kartları · #[0-9a-f]{6}$", a);
+        Assert.NotEqual(a, b);                              // iki gönderim ayrı belirteç alır
+        Assert.Equal(a, PrintJobs.Track(Pdf, a));            // aynı belge yeniden hazırlanırsa belirteç eklenmez
+        Assert.True(PrintJobs.Belongs(a, a));
+        Assert.True(PrintJobs.Belongs(a + " (2/4)", a));
+        Assert.False(PrintJobs.Belongs("Masa kartları", a));
+        Assert.False(PrintJobs.Belongs(a + "0", a));
+        Assert.False(PrintJobs.Belongs(a.ToUpperInvariant(), a));
+        PrintJobs.CancelPending();
+    }
+
+    [Fact]
+    public void Stop_DeletesOurPendingJob_LeavesSimilarlyNamedOthers()
     {
         if (!HasPdf()) return;
         var tmp = Path.GetTempPath();
-        var ours = "Notasyon Yazdırıcı deneme " + Guid.NewGuid().ToString("N")[..6];
-        var other = "Başka program " + Guid.NewGuid().ToString("N")[..6];
+        var name = "Notasyon Yazdırıcı deneme " + Guid.NewGuid().ToString("N")[..6];
+        var ours = PrintJobs.Track(Pdf, name);
         var h1 = OpenJob(ours + " (1/2)", Path.Combine(tmp, Guid.NewGuid() + ".pdf"));
-        var h2 = OpenJob(other, Path.Combine(tmp, Guid.NewGuid() + ".pdf"));
+        var h2 = OpenJob(name, Path.Combine(tmp, Guid.NewGuid() + ".pdf"));                   // aynı adla başlayan, belirteçsiz iş
+        var h3 = OpenJob(name + " - başka program", Path.Combine(tmp, Guid.NewGuid() + ".pdf"));
         try
         {
             Assert.Contains(PrintJobs.Jobs(Pdf), j => j.Document == ours + " (1/2)");
-            PrintJobs.Track(Pdf, ours);
             var (n, problem) = PrintJobs.CancelPending();
             Assert.Null(problem);
             Assert.Equal(1, n);
             var left = PrintJobs.Jobs(Pdf);
             Assert.All(left.Where(j => j.Document.StartsWith(ours)), j => Assert.True(j.Deleting));   // sıradan kalkıyor
-            Assert.Contains(left, j => j.Document == other && !j.Deleting);   // başka programın işi yerinde
+            Assert.Contains(left, j => j.Document == name && !j.Deleting);                            // önekle eşleşen iş yerinde
+            Assert.Contains(left, j => j.Document == name + " - başka program" && !j.Deleting);
         }
-        finally { Close(h1); Close(h2); }
+        finally { Close(h1); Close(h2); Close(h3); }
     }
 
     [Fact]
@@ -65,4 +82,19 @@ public class PrintStopTests
         Assert.Null(problem);
         Assert.False(PrintJobs.HasTracked);
     }
+
+    [Fact]
+    public void Stop_UnreadableQueue_IsReported_AndKeepsTracking()
+    {
+        PrintJobs.Track("Böyle bir yazıcı yok " + Guid.NewGuid().ToString("N")[..6], "Masa kartları");
+        var (n, problem) = PrintJobs.CancelPending();
+        Assert.Equal(0, n);
+        Assert.NotNull(problem);                     // "iş yok" sanılmaz
+        Assert.Contains("açılamadı", problem);
+        Assert.True(PrintJobs.HasTracked);           // Durdur yeniden denenebilir
+    }
+
+    [Fact]
+    public void Jobs_UnknownPrinter_Throws()
+        => Assert.Throws<InvalidOperationException>(() => PrintJobs.Jobs("Böyle bir yazıcı yok " + Guid.NewGuid()));
 }

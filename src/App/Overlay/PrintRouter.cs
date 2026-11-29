@@ -82,7 +82,7 @@ public static class PrintRouter
         if (preparePaper is not null && !preparePaper(doc, owner)) return false;
         ApplySource(doc);
         doc.PrintController = new StandardPrintController(); // önizleme değil, gerçek baskı; durum penceresi yok (ilerleme pencerede)
-        PrintJobs.Track(doc.PrinterSettings.PrinterName, doc.DocumentName);   // "Durdur" ile sıradan silinebilsin
+        doc.DocumentName = PrintJobs.Track(doc.PrinterSettings.PrinterName, doc.DocumentName);   // "Durdur" yalnız bu gönderimi bulsun
         return true;
     }
 
