@@ -54,10 +54,21 @@ internal static class AppPaths
         {
             var (n, p) = MigrateOutputs(backup, target, move: true);
             total += n;
-            problem ??= p;
+            if (p is null) continue;
+            // Veri klasörüne yazılamadı: kalanlar yedekle birlikte silinmesin, kurulum köküne (güncellemede dokunulmaz) taşınır.
+            var fallback = FallbackOutputsDir(currentDir)!;
+            var (m, p2) = MigrateOutputs(backup, fallback, move: true);
+            total += m;
+            problem ??= p2 is null
+                ? $"{m} dosya veri klasörüne yazılamadı ({p}); {fallback} klasörüne taşındı"
+                : $"{p}; yedek klasöre de taşınamadı: {p2}";
         }
         return (total, problem);
     }
+
+    /// <summary>Kurtarılan çıktılar veri klasörüne yazılamazsa: kurulum kökünde "eski-ciktilar" (güncellemede silinmez).</summary>
+    public static string? FallbackOutputsDir(string currentDir)
+        => Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(currentDir)) is { } root ? Path.Combine(root, "eski-ciktilar") : null;
 
     private const string RescueNote = "guncellemede-kurtarilan-ciktilar.txt";
 

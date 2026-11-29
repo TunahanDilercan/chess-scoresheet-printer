@@ -75,6 +75,25 @@ public class OutputMigrationTests : IDisposable
     }
 
     [Fact]
+    public void AfterUpdate_DataFolderNotWritable_FilesGoToInstallRoot_NotLost()
+    {
+        var root = Path.Combine(_root, "kurulum2");
+        var backup = Path.Combine(root, "packages", "VelopackTemp", "tmp_eski");
+        Directory.CreateDirectory(Path.Combine(backup, "outputs"));
+        Directory.CreateDirectory(Path.Combine(root, "current"));
+        File.WriteAllText(Path.Combine(backup, "outputs", "tur7.pdf"), "PDF-176");
+        var blocked = Path.Combine(_root, "yazilamaz");
+        File.WriteAllText(blocked, "klasör değil dosya");   // hedef klasör oluşturulamaz
+
+        var (n, problem) = AppPaths.RescueOutputsAfterUpdate(Path.Combine(root, "current"), Path.Combine(blocked, "outputs"));
+        Assert.Equal(1, n);
+        Assert.NotNull(problem);
+        Assert.Contains("eski-ciktilar", problem);
+        Assert.Equal("PDF-176", File.ReadAllText(Path.Combine(root, "eski-ciktilar", "tur7.pdf")));
+        Assert.False(File.Exists(Path.Combine(backup, "outputs", "tur7.pdf")));
+    }
+
+    [Fact]
     public void AfterUpdate_NoBackup_DoesNothing()
         => Assert.Equal((0, (string?)null), AppPaths.RescueOutputsAfterUpdate(Path.Combine(_root, "yok", "current"), Data));
 
