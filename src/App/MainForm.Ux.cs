@@ -64,14 +64,15 @@ public partial class MainForm
         };
         StyleButton(_btnPrinter);
         Icons.Set(_btnPrinter, Ico.Print);
-        _btnPrinter.Click += (_, _) => OpenSystemPrinterDialog();
-        _btnPrinter.AccessibleName = "Yazıcı seç ve tercihler";
+        _btnPrinter.Click += (_, _) => OpenPrinterPreferences();
+        _btnPrinter.AccessibleName = "Yazıcı tercihleri";
         var printerMenu = new ContextMenuStrip();
+        Icons.SetItem(printerMenu.Items.Add("Başka yazıcı seç… (Windows yazıcı penceresi)", null, (_, _) => OpenSystemPrinterDialog()), Ico.Print);
         Icons.SetItem(printerMenu.Items.Add("Ayrıntılı yazıcı ayarları… (tepsi, doğrudan yazdır, çoklu yazıcı)", null, (_, _) => OpenPrinterSettings()), Ico.Settings);
         _btnPrinter.ContextMenuStrip = printerMenu;
         grpPairings.Controls.Add(_btnPrinter);
-        new ToolTip().SetToolTip(_btnPrinter, "Windows yazıcı penceresini açar: yazıcı, kopya ve \"Tercihler\" (sessiz mod, renkli / siyah-beyaz). " +
-                                              "Seçimler kaydedilir. Tepsi, doğrudan yazdır ve çoklu yazıcı: sağ tık ya da Ayarlar → Yazıcı.");
+        new ToolTip().SetToolTip(_btnPrinter, "Yazıcının tercihlerini açar (Ayarlar → Yazıcı tercihleri ile aynı): sessiz mod, kalite, renkli / siyah-beyaz. " +
+                                              "Seçimler kaydedilir ve her baskıda uygulanır. Başka yazıcı, tepsi, doğrudan yazdır ve çoklu yazıcı: sağ tık.");
 
         // Yanında yazdırma sırası: bekleyen/takılan işler tek tıkla görülsün (Ctrl+Q).
         _btnQueue = new Button
@@ -150,6 +151,23 @@ public partial class MainForm
         Overlay.PrintRouter.Config = _config.Printing;
         UpdatePrintButtonsForSilent();
         if (saved) SetStatus($"Yazıcı: {name}" + (_config.Printing.Copies > 1 ? $" • {_config.Printing.Copies} kopya" : "") + " — tercihler kaydedildi.", ok: true);
+    }
+
+    /// <summary>
+    /// Ana ekrandaki yazıcı satırı: Ayarlar → "Yazıcı tercihleri…" ile aynı pencere (yazıcının kendi tercihleri).
+    /// Tamam'a basılırsa tercihler bu yazıcı için kaydedilir ve her baskıda uygulanır.
+    /// </summary>
+    private void OpenPrinterPreferences()
+    {
+        var name = Overlay.PrintRouter.TargetName;
+        if (string.IsNullOrWhiteSpace(name)) { SetStatus("Yazıcı bulunamadı: Windows'ta varsayılan yazıcı yok.", ok: false); return; }
+        var result = Overlay.PrinterPreferences.Edit(this, name, _config.Printing.DevModes.GetValueOrDefault(name));
+        if (result is null) return;   // vazgeçildi ya da yazıcı açılamadı
+        _config.Printing.DevModes[name] = result;
+        bool saved = SaveConfig();
+        Overlay.PrintRouter.Config = _config.Printing;
+        UpdatePrintButtonsForSilent();
+        if (saved) SetStatus($"Yazıcı tercihleri kaydedildi: {name} (her baskıda uygulanır).", ok: true);
     }
 
     /// <summary>Hedef yazıcının Windows yazdırma sırası penceresi (bekleyen işler).</summary>
