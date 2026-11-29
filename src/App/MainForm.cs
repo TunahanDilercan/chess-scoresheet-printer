@@ -788,8 +788,9 @@ public partial class MainForm : Form
                 TournamentDates.DefaultPick(TournamentDates.Parse(rangeStr)));
     }
 
-    /// <summary>Tur bilgisi geldiğinde başka kategori seçilmişti: tur düğmeleri kurulmadı.</summary>
+    /// <summary>Tur bilgisi geldiğinde başka kategori seçilmişti ya da daha yeni istek vardı: tur düğmeleri kurulmadı.</summary>
     private const int RoundsSuperseded = int.MinValue;
+    private int _roundsSeq;
 
     /// <summary>
     /// Seçili kategorinin turlarını (gerekirse online) bulup tur butonlarını kurar.
@@ -798,13 +799,18 @@ public partial class MainForm : Form
     /// </summary>
     private async Task<int> UpdateRoundsForCategoryAsync(int catTnr)
     {
+        // Sıra numarası: yalnız EN SON istek önbelleği ve tur düğmelerini günceller. Aynı kategoriye geri dönülünce
+        // (A → B → A) kategori kimliği aynı olduğundan eski yanıtı ayırt etmeye yetmez.
+        int seq = ++_roundsSeq;
         bool busied = false;
         try
         {
             if (!_roundCache.TryGetValue(catTnr, out var rounds))
             {
                 SetBusy(true); busied = true;
-                var info = await _online.GetEventAsync(catTnr); _ranked[catTnr] = info.RankedRound;
+                var info = await _online.GetEventAsync(catTnr);
+                if (seq != _roundsSeq) return RoundsSuperseded;   // bu arada daha yeni bir tur isteği yapıldı
+                _ranked[catTnr] = info.RankedRound;
                 rounds = (info.MaxRound, info.CurrentRound, info.System);
                 _roundCache[catTnr] = rounds;
                 var cat = CurrentCategories().FirstOrDefault(c => c.Tnr == catTnr);
