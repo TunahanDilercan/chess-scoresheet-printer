@@ -117,37 +117,16 @@ public static class Updater
     /// </summary>
     public static async Task<string> DownloadAsync(ReleaseInfo r, IProgress<(long Done, long Total)>? progress, CancellationToken ct = default)
     {
-        var work = Path.Combine(Path.GetTempPath(), "ChessScoresheetPrinter-update-" + r.Version);
-        if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
-        Directory.CreateDirectory(work);
+        var work = NewWorkDir(r);
         var zip = Path.Combine(work, r.ZipName);
 
         using var http = NewClient(TimeSpan.FromMinutes(15));
-        using (var resp = await http.GetAsync(r.ZipUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+        try
         {
-            resp.EnsureSuccessStatusCode();
-            long total = resp.Content.Headers.ContentLength ?? r.ZipSize;
-            await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            await using var dst = File.Create(zip);
-            var buf = new byte[1 << 16];
-            long done = 0;
-            int n;
-            while ((n = await src.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-            {
-                await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-                done += n;
-                progress?.Report((done, total));
-            }
+            await DownloadFileAsync(http, r.ZipUrl, zip, r.ZipSize, progress, ct).ConfigureAwait(false);
+            await VerifyAsync(http, r, zip, r.ZipName, ct).ConfigureAwait(false);
         }
-
-        if (r.ShaUrl is not null)
-        {
-            var expected = ExpectedSha(await http.GetStringAsync(r.ShaUrl, ct).ConfigureAwait(false), r.ZipName);
-            string actual;
-            await using (var fs = File.OpenRead(zip)) actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false)).ToLowerInvariant();
-            if (expected.Length == 64 && expected != actual)
-                throw new InvalidDataException("İndirilen paketin özeti (SHA-256) sürümdekiyle tutmuyor; paket bozuk indirilmiş olabilir. Lütfen yeniden deneyin.");
-        }
+        catch { TryDelete(work); throw; }
 
         var extract = Path.Combine(work, "paket");
         ZipFile.ExtractToDirectory(zip, extract);
@@ -158,20 +137,74 @@ public static class Updater
 
     /// <summary>
     /// .sha256 dosyasından bir dosyanın özeti. Dosya "özet  ad" satırlarından oluşur (ilk satır ZIP paketi:
-    /// eski sürümler yalnız ilk sözcüğü okur). Ad bulunamazsa ilk satırın özeti.
+    /// eski sürümler yalnız ilk sözcüğü okur). Yalnız tam dosya adıyla eşleşen ve 64 onaltılık karakter olan özet
+    /// kabul edilir; dosyada tek bir adsız özet varsa o (belirsizlik yok). Bulunamazsa boş: indirme doğrulanmaz, durur.
     /// </summary>
     public static string ExpectedSha(string text, string fileName)
     {
-        string? first = null;
-        foreach (var raw in text.Replace("\r", "").Split('\n'))
+        var lines = text.Replace("\r", "").Split('\n').Select(l => l.Trim().Split(new[] { ' ', '\t', '*' }, StringSplitOptions.RemoveEmptyEntries))
+                        .Where(p => p.Length > 0).ToList();
+        foreach (var parts in lines)
+            if (parts.Length > 1 && string.Equals(parts[^1], fileName, StringComparison.OrdinalIgnoreCase))
+                return IsSha256(parts[0]) ? parts[0].ToLowerInvariant() : "";
+        return lines.Count == 1 && lines[0].Length == 1 && IsSha256(lines[0][0]) ? lines[0][0].ToLowerInvariant() : "";
+    }
+
+    private static bool IsSha256(string s) => s.Length == 64 && s.All(Uri.IsHexDigit);
+
+    /// <summary>Her indirmeye ayrı geçici klasör (aynı sürümü iki pencere indirse de birbirini silmez).</summary>
+    private static string NewWorkDir(ReleaseInfo r)
+    {
+        var work = Path.Combine(Path.GetTempPath(), $"ChessScoresheetPrinter-update-{r.Version}-{Guid.NewGuid():N}"[..^24]);
+        Directory.CreateDirectory(work);
+        return work;
+    }
+
+    private static void TryDelete(string dir) { try { Directory.Delete(dir, recursive: true); } catch { } }
+
+    /// <summary>İndirme sırasında bu kadar süre hiç veri gelmezse indirme durur (bağlantı takıldı).</summary>
+    internal static TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
+
+    private static async Task DownloadFileAsync(HttpClient http, string url, string path, long expectedSize,
+                                                IProgress<(long Done, long Total)>? progress, CancellationToken ct)
+    {
+        using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+        long total = resp.Content.Headers.ContentLength ?? expectedSize;
+        await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var dst = File.Create(path);
+        var buf = new byte[1 << 16];
+        long done = 0;
+        while (true)
         {
-            var parts = raw.Trim().Split(new[] { ' ', '\t', '*' }, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 0) continue;
-            var hash = parts[0].ToLowerInvariant();
-            first ??= hash;
-            if (parts.Length > 1 && string.Equals(parts[^1], fileName, StringComparison.OrdinalIgnoreCase)) return hash;
+            using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            stall.CancelAfter(StallTimeout);
+            int n;
+            try { n = await src.ReadAsync(buf, stall.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new TimeoutException($"İndirme {StallTimeout.TotalSeconds:0} saniyedir ilerlemiyor; bağlantıyı denetleyip yeniden deneyin.");
+            }
+            if (n == 0) break;
+            await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+            done += n;
+            progress?.Report((done, total));
         }
-        return first ?? "";
+    }
+
+    /// <summary>Özet doğrulaması zorunlu: özet bulunamaz ya da tutmazsa dosya kullanılmaz.</summary>
+    private static async Task VerifyAsync(HttpClient http, ReleaseInfo r, string file, string name, CancellationToken ct)
+    {
+        string expected = "";
+        if (r.ShaUrl is not null)
+            expected = ExpectedSha(await http.GetStringAsync(r.ShaUrl, ct).ConfigureAwait(false), name);
+        if (expected.Length != 64)
+            throw new InvalidDataException("Bu sürümde indirilen dosyanın özeti (SHA-256) bulunamadı; güvenlik için güncelleme uygulanmadı. " +
+                                           "Yeni sürümü sürüm sayfasından elle indirebilirsiniz.");
+        string actual;
+        await using (var fs = File.OpenRead(file)) actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false)).ToLowerInvariant();
+        if (expected != actual)
+            throw new InvalidDataException("İndirilen dosyanın özeti (SHA-256) sürümdekiyle tutmuyor; dosya bozuk inmiş olabilir. Güncelleme uygulanmadı, lütfen yeniden deneyin.");
     }
 
     /// <summary>
@@ -181,40 +214,15 @@ public static class Updater
     public static async Task<string> DownloadSetupAsync(ReleaseInfo r, IProgress<(long Done, long Total)>? progress, CancellationToken ct = default)
     {
         if (!r.HasSetup) throw new InvalidOperationException("Bu sürümde kurulum programı yok.");
-        var work = Path.Combine(Path.GetTempPath(), "ChessScoresheetPrinter-update-" + r.Version);
-        if (Directory.Exists(work)) Directory.Delete(work, recursive: true);
-        Directory.CreateDirectory(work);
+        var work = NewWorkDir(r);
         var setup = Path.Combine(work, r.SetupName!);
         using var http = NewClient(TimeSpan.FromMinutes(15));
-        using (var resp = await http.GetAsync(r.SetupUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
+        try
         {
-            resp.EnsureSuccessStatusCode();
-            long total = resp.Content.Headers.ContentLength ?? r.SetupSize;
-            await using var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-            await using var dst = File.Create(setup);
-            var buf = new byte[1 << 16];
-            long done = 0;
-            int n;
-            while ((n = await src.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
-            {
-                await dst.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
-                done += n;
-                progress?.Report((done, total));
-            }
+            await DownloadFileAsync(http, r.SetupUrl!, setup, r.SetupSize, progress, ct).ConfigureAwait(false);
+            await VerifyAsync(http, r, setup, r.SetupName!, ct).ConfigureAwait(false);   // doğrulanmayan kurulum çalıştırılmaz
         }
-        if (r.ShaUrl is not null)
-        {
-            var text = await http.GetStringAsync(r.ShaUrl, ct).ConfigureAwait(false);
-            bool listed = text.Contains(r.SetupName!, StringComparison.OrdinalIgnoreCase);
-            if (listed)
-            {
-                var expected = ExpectedSha(text, r.SetupName!);
-                string actual;
-                await using (var fs = File.OpenRead(setup)) actual = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false)).ToLowerInvariant();
-                if (expected != actual)
-                    throw new InvalidDataException("İndirilen kurulum programının özeti (SHA-256) sürümdekiyle tutmuyor; lütfen yeniden deneyin.");
-            }
-        }
+        catch { TryDelete(work); throw; }
         return setup;
     }
 
@@ -323,7 +331,8 @@ public static class Updater
         try
         {
             foreach (var d in Directory.EnumerateDirectories(Path.GetTempPath(), "ChessScoresheetPrinter-update-*"))
-                try { Directory.Delete(d, recursive: true); } catch { /* kullanımda */ }
+                if (DateTime.Now - Directory.GetLastWriteTime(d) > TimeSpan.FromHours(1))   // başka pencerede süren indirmeye dokunma
+                    try { Directory.Delete(d, recursive: true); } catch { /* kullanımda */ }
         }
         catch { /* sonra */ }
     }

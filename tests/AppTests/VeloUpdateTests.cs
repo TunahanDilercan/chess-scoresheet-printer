@@ -35,12 +35,16 @@ public class VeloUpdateTests : IDisposable
     }
 
     [Fact]
-    public void ExpectedSha_UnknownName_FallsBackToFirstLine_AndOldFormatWorks()
+    public void ExpectedSha_OnlyExactNameAndValidHash_AreAccepted()
     {
-        Assert.Equal(ZipHash, Updater.ExpectedSha(ShaFile, "başka.zip"));
+        Assert.Equal("", Updater.ExpectedSha(ShaFile, "başka.zip"));                         // başka dosyanın özetine düşülmez
         Assert.Equal(ZipHash, Updater.ExpectedSha(ZipHash + "  paket.zip", "paket.zip"));
-        Assert.Equal(ZipHash, Updater.ExpectedSha(ZipHash, "paket.zip"));
+        Assert.Equal(ZipHash, Updater.ExpectedSha(ZipHash, "paket.zip"));                    // tek, adsız özet: belirsizlik yok
+        Assert.Equal("", Updater.ExpectedSha(ZipHash + "\n" + SetupHash, "paket.zip"));       // iki adsız özet: hangisi belli değil
         Assert.Equal("", Updater.ExpectedSha("", "paket.zip"));
+        Assert.Equal("", Updater.ExpectedSha("abc123  paket.zip", "paket.zip"));             // kısa
+        Assert.Equal("", Updater.ExpectedSha(new string('z', 64) + "  paket.zip", "paket.zip"));   // onaltılık değil
+        Assert.Equal("", Updater.ExpectedSha("<html>404 Not Found</html>", "paket.zip"));
     }
 
     [Fact]
