@@ -477,8 +477,17 @@ public sealed class OnlineConfig
     public int? SelectedCategoryTnr { get; set; }
     public string? SelectedCategoryName { get; set; }
 
-    /// <summary>Son kullanılan veri kaynağı: "Dosya" veya "Online".</summary>
+    /// <summary>Son kullanılan veri kaynağı: "Online", "Dosya" ya da "Klasör" (Swiss-Manager klasörü).</summary>
     public string Source { get; set; } = "Online";
+
+    /// <summary>Swiss-Manager turnuva klasörü (.TUNx dosyaları salt okunur okunur).</summary>
+    public string? SwissManagerFolder { get; set; }
+
+    /// <summary>Klasörde son seçilen dosyanın adı (kategori).</summary>
+    public string? SwissManagerFile { get; set; }
+
+    /// <summary>Son tura bakılıyorsa Swiss-Manager yeni turu kaydedince o tura geçilir.</summary>
+    public bool FollowLastRound { get; set; } = true;
 
     /// <summary>
     /// "kategoriTnr:tur" → işareti KALDIRILMIŞ masalar. Seçimler baskıdan ve program kapanıp

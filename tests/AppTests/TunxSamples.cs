@@ -17,7 +17,8 @@ internal static class TunxSamples
     };
 
     public static byte[] Build(int players, IEnumerable<(ushort W, ushort B, ushort R)> records, int rounds = 7,
-                                 byte type = 0, string name = "Deneme Açık Turnuvası", uint date = 20261128, bool trailer = true)
+                                 byte type = 0, string name = "Deneme Açık Turnuvası", uint date = 20261128, bool trailer = true,
+                                 string category = "A Kategorisi")
     {
         var ms = new MemoryStream();
         var w = new BinaryWriter(ms);
@@ -26,7 +27,8 @@ internal static class TunxSamples
         w.Write(new byte[] { 0x93, 0xFF, 0x89, 0x44 });
         w.Write(new byte[0x6C - 4]);
         Str(name);
-        for (int i = 1; i < 25; i++) Str("");
+        Str(category);
+        for (int i = 2; i < 25; i++) Str("");
         w.Write(new byte[] { 0x95, 0xFF, 0x89, 0x44 });
         var cfg = new byte[0x60];
         BinaryPrimitives.WriteUInt16LittleEndian(cfg, (ushort)rounds);

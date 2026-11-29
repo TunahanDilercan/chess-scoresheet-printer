@@ -14,6 +14,7 @@ public sealed record TunxRound(int Round, IReadOnlyList<Pairing> Pairings, int U
 /// </summary>
 public sealed record TunxFile(
     string Name,
+    string Category,   // Swiss-Manager'daki grup/kategori adı ("A Kategorisi", "10 Yaş ve Altı"); turnuva adında yer almaz
     string? Date,
     int PlannedRounds,
     int PlayerCount,
@@ -105,6 +106,7 @@ public static class TunxReader
 
         int pos = HeaderSize;
         string name = Str(b, ref pos).Trim();
+        string category = Str(b, ref pos).Trim();
         string? date = DateOf(U32(b, c + 0x47));
 
         // Oyuncular: 30 yazı + 110 baytlık sayısal blok; bölüm tam eşleşme işaretinde bitmeli (yapı tutarlılığı).
@@ -137,7 +139,7 @@ public static class TunxReader
         }
 
         var (rounds, problem) = SplitRounds(records, n, players);
-        return new TunxFile(name, date, plannedRounds, n, players, rounds, problem);
+        return new TunxFile(name, category, date, plannedRounds, n, players, rounds, problem);
     }
 
     /// <summary>

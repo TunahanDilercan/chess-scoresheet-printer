@@ -108,7 +108,7 @@ public sealed class SwissManagerFolder : IDisposable
     }
 
     /// <summary>Değişiklik bildirimi: dosya hemen "bekliyor" olur, okuma kısa bir sessizlikten sonra yapılır.</summary>
-    private void Touch(string path)
+    internal void Touch(string path)
     {
         if (_disposed || !IsTunx(path)) return;
         CancellationTokenSource cts;

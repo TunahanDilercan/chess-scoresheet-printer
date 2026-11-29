@@ -52,8 +52,10 @@ public partial class MainForm
             lnkAdvanced.Top = flowRounds.Bottom + _gapRoundToLink;
             grpOnline.Height = lnkAdvanced.Bottom + _onlinePadBottom;
 
+            LayoutFolderGroup();
+
             // --- bilgi kutusu: görünen kaynak grubunun altında ---
-            var source = rbOnline.Checked ? (Control)grpOnline : grpFile;
+            var source = rbOnline.Checked ? (Control)grpOnline : rbFolder?.Checked == true ? grpFolder : grpFile;
             lblInfo.Top = source.Bottom + _gapGroupToInfo;
             btnEditInfo.Top = lblInfo.Top;
             btnExclude.Top = lblInfo.Top + _excludeDy;

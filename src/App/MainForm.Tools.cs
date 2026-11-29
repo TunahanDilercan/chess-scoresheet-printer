@@ -139,7 +139,7 @@ public partial class MainForm
             _config, () => SaveConfig());
         using var f = new RegistrationForm(ctx) { Icon = Icon };
         f.ShowDialog(owner);
-        ShowPairings(rbOnline.Checked ? _syncedTournament : _fileTournament); // listedeki İl sütunu güncellensin
+        ShowPairings(CurrentSourceTournament()); // listedeki İl sütunu güncellensin
     }
 
     private int _regSyncTnr;
@@ -166,7 +166,7 @@ public partial class MainForm
             if (r.Changed || !ReferenceEquals(before, r.Registration)) SaveConfig();
             if (r.Message.Length > 0) LogOnce(r.Message);
             if (r.Registration is null) _regSyncMiss[tnr] = DateTime.Now; else _regSyncMiss.Remove(tnr);
-            if (r.Changed) ShowPairings(rbOnline.Checked ? _syncedTournament : _fileTournament); // İl sütunu
+            if (r.Changed) ShowPairings(CurrentSourceTournament()); // İl sütunu
         }
         catch (Exception ex) { LogOnce("Uyarı: kayıt listesi eşitlenemedi — " + ex.Message); }
         finally { if (_regSyncTnr == tnr) _regSyncTnr = 0; }

@@ -69,7 +69,7 @@ public sealed class SelectionRaceTests
                 Info("_fileTournament").SetValue(app, current);
                 Field<RadioButton>(app, "rbFile").Checked = true;
                 Field<RadioButton>(app, "rbOnline").Checked = false;
-                Assert.Equal("Dosya (JSON/CSV/XLSX)", Field<RadioButton>(app, "rbFile").Text);
+                Assert.Equal("Dosya", Field<RadioButton>(app, "rbFile").Text);
             }
             else
             {

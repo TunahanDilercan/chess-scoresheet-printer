@@ -55,6 +55,7 @@ public partial class MainForm : Form
             catch (InvalidOperationException) { }
         };
         InitUx();
+        InitFolderUi();
         LoadBranding();
         var baseDir = AppContext.BaseDirectory;
         // Ayarlar %APPDATA%\ChessScoresheetPrinter\config.json'da (ilk açılışta exe yanından taşınır; Program.Main).
@@ -375,17 +376,19 @@ public partial class MainForm : Form
         }
 
         if (string.Equals(_config.Online.Source, "Dosya", StringComparison.OrdinalIgnoreCase)) rbFile.Checked = true;
+        else if (string.Equals(_config.Online.Source, "Klasör", StringComparison.OrdinalIgnoreCase)) rbFolder.Checked = true;
         else rbOnline.Checked = true;
 
         _loading = false;
         UpdateSourceVisibility();
+        LoadFolderFromConfig();
     }
 
     private void UpdateConfigFromUi()
     {
         // Ad/zaman config'te tutulur (oto-doldurulur ya da Düzenle ile); burada UI'dan okunmaz.
         _config.Online.CityFilter = txtSearch.Text.Trim();
-        _config.Online.Source = rbFile.Checked ? "Dosya" : "Online";
+        _config.Online.Source = rbFile.Checked ? "Dosya" : rbFolder.Checked ? "Klasör" : "Online";
         if (rbFile.Checked) _config.Tournament.LastRound = (int)numRound.Value;
     }
 
@@ -441,11 +444,15 @@ public partial class MainForm : Form
     private void UpdateSourceVisibility()
     {
         grpOnline.Visible = rbOnline.Checked;
-        grpFile.Visible = !rbOnline.Checked;
+        grpFile.Visible = rbFile.Checked;
+        grpFolder.Visible = rbFolder.Checked;
         grpQuick.Visible = rbOnline.Checked;
         if (_grpLists is not null) _grpLists.Visible = rbOnline.Checked;
         RelayoutLeft();
-        ShowPairings(rbOnline.Checked ? _syncedTournament : _fileTournament);
+        ShowPairings(CurrentSourceTournament());
+        if (rbFolder.Checked && _folder is null && !_loading && _config.Online.SwissManagerFolder is { } dir && Directory.Exists(dir))
+            _ = OpenFolderAsync(dir);
+        else if (rbFolder.Checked) RefreshSelectedFolderFile(resetRound: false);
     }
 
     // İl seçilince o ilin en son eklenen turnuvası kendiliğinden açılır.
@@ -1202,7 +1209,7 @@ public partial class MainForm : Form
         SetRegistrationView(regView);
         if (regView) { ShowRegistrations(); return; }
         _gridTournament = t is null ? null : Validation.Normalize(t, keepByeSheets: true);
-        var catTnr = rbOnline.Checked ? SelectedCategory()?.Tnr ?? _eventTnr : null;
+        var catTnr = rbOnline.Checked ? SelectedCategory()?.Tnr ?? _eventTnr : rbFolder.Checked ? FolderCategoryKey() : null;
         _gridKey = _gridTournament is not null && catTnr is int ct ? (ct, _gridTournament.RoundNo) : null;
         _restoringGrid = true;
         dgvPairings.SuspendLayout();
@@ -1238,12 +1245,16 @@ public partial class MainForm : Form
         _restoringGrid = false;
 
         var cat = rbOnline.Checked ? SelectedCategory() : null;
+        var folderEntry = rbFolder.Checked && _folderSel is not null ? _folder?.Get(_folderSel) : null;
         var sys = _gridTournament?.System is { } s0 && s0 != TournamentSystem.Unknown ? " • " + s0.DisplayName() : "";
         GroupCaption.Set(grpPairings, _gridTournament is null
             ? "3) Basılacak masalar"
             : $"3) Basılacak masalar — " +
               (cat is null ? "" : ButtonText(cat) + " • ") +
-              (rbOnline.Checked ? $"{_gridTournament.RoundNo}. tur" : $"{numRound.Value}. tur (dosya)") + sys);
+              (folderEntry is null ? "" : FolderTitle(folderEntry) + " • ") +
+              (rbOnline.Checked ? $"{_gridTournament.RoundNo}. tur"
+               : rbFolder.Checked ? $"{_gridTournament.RoundNo}. tur (Swiss-Manager)"
+               : $"{numRound.Value}. tur (dosya)") + sys);
         UpdateSelectionSummary();
     }
 
@@ -1288,7 +1299,8 @@ public partial class MainForm : Form
         int sheets = n * copies;
         if (total == 0)
         {
-            lblSelection.Text = rbOnline.Checked ? "Eşleştirme yok — turnuva/kategori/tur seçin." : "Dosya seçin.";
+            lblSelection.Text = rbOnline.Checked ? "Eşleştirme yok — turnuva/kategori/tur seçin."
+                : rbFolder.Checked ? "Eşleştirme yok — Swiss-Manager klasörü, kategori ve tur seçin." : "Dosya seçin.";
             btnPrint.Text = "Yazdır";
         }
         else
@@ -1329,6 +1341,12 @@ public partial class MainForm : Form
         if (e.Control && e.KeyCode == Keys.P && btnPrint.Enabled) { e.SuppressKeyPress = true; btnPrint.PerformClick(); }
         else if (e.Control && e.KeyCode == Keys.Q) { e.SuppressKeyPress = true; OpenPrintQueue(); } // yazdırma sırası
         else if (e.KeyCode == Keys.F5 && rbOnline.Checked && btnSync.Enabled) { e.SuppressKeyPress = true; btnSync.PerformClick(); }
+        else if (e.KeyCode == Keys.F5 && rbFolder.Checked && _folder is { } folder)
+        {
+            e.SuppressKeyPress = true;   // klasörü baştan tara
+            SetFolderState("Klasör yeniden taranıyor…");
+            _ = folder.RescanAsync();
+        }
         else if (e.Control && e.KeyCode is Keys.E or Keys.R && !_busy && _gridTournament is not null)
         {
             e.SuppressKeyPress = true;
@@ -1441,10 +1459,12 @@ public partial class MainForm : Form
     /// <summary>Sağdaki listede İŞARETLİ masalardan basılacak turnuvayı kurar.</summary>
     private Tournament BuildTournament()
     {
+        // Swiss-Manager klasörü: dosya kaydediliyorsa ya da tablo dosyanın son hâli değilse basılmaz.
+        if (FolderPrintBlockReason() is { } blocked) throw new UserMessageException(blocked);
         var src = _gridTournament ?? throw new UserMessageException(rbOnline.Checked
             ? "Önce turnuva, kategori ve tur seçin; eşleştirmeler sağdaki listede görünmeli."
             : "Lütfen önce geçerli bir eşleştirme dosyası seçin.");
-        if (!rbOnline.Checked) src = src with { RoundNo = (int)numRound.Value };
+        if (rbFile.Checked) src = src with { RoundNo = (int)numRound.Value };
 
         var t = ApplyConfigMeta(src);
 

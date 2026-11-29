@@ -17,7 +17,8 @@ public class TunxReaderTests
 
     /// <summary>Sentetik .TUNx üretir. records: (beyaz, siyah, sonuç); siyah 0xFFFF BAY, 0xFFFE eşlenmeyen.</summary>
     internal static byte[] Build(int players, IEnumerable<(ushort W, ushort B, ushort R)> records, int rounds = 7,
-                                 byte type = 0, string name = "Deneme Açık Turnuvası", uint date = 20261128, bool trailer = true)
+                                 byte type = 0, string name = "Deneme Açık Turnuvası", uint date = 20261128, bool trailer = true,
+                                 string category = "A Kategorisi")
     {
         var ms = new MemoryStream();
         var w = new BinaryWriter(ms);
@@ -26,7 +27,8 @@ public class TunxReaderTests
         w.Write(new byte[] { 0x93, 0xFF, 0x89, 0x44 });
         w.Write(new byte[0x6C - 4]);
         Str(name);
-        for (int i = 1; i < 25; i++) Str("");
+        Str(category);
+        for (int i = 2; i < 25; i++) Str("");
         w.Write(new byte[] { 0x95, 0xFF, 0x89, 0x44 });
         var cfg = new byte[0x60];
         BinaryPrimitives.WriteUInt16LittleEndian(cfg, (ushort)rounds);
@@ -86,6 +88,7 @@ public class TunxReaderTests
         var f = TunxReader.Parse(Build(6, Sample));
         var t = f.ToTournament(1);
         Assert.Equal("Deneme Açık Turnuvası", t.Name);
+        Assert.Equal("A Kategorisi", f.Category);
         Assert.Equal("28.11.2026", t.Date);
         Assert.Equal(new[] { 1, 2, 3 }, t.Pairings.Select(p => p.Board));
         Assert.Equal("OYUNCU04, Deneme", t.Pairings[0].White.Name);
