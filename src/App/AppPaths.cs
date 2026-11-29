@@ -181,7 +181,7 @@ internal static class AppPaths
             var name = Path.GetFileNameWithoutExtension(source);
             var ext = Path.GetExtension(source);
             var dst = Path.Combine(dir, name + ext);
-            for (int i = 2; File.Exists(dst) && new FileInfo(dst).Length != new FileInfo(source).Length; i++)
+            for (int i = 2; File.Exists(dst) && !SameContent(dst, source); i++)   // aynı ad ve boyut yetmez: içerik (SHA-256) karşılaştırılır
                 dst = Path.Combine(dir, $"{name}-{i}{ext}");
             if (!File.Exists(dst)) File.Copy(source, dst);
             return dst;

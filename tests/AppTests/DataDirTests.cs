@@ -101,4 +101,16 @@ public class DataDirTests : IDisposable
         Assert.Equal("bir", File.ReadAllText(ka));
         Assert.Equal("ikinci", File.ReadAllText(kb));
     }
+
+    [Fact]
+    public void KeepCopy_SameNameSameSizeDifferentContent_GetsSuffix()
+    {
+        var a = Touch(Path.Combine(Outside, "a", "kagit2.png"), "AAAA");
+        var b = Touch(Path.Combine(Outside, "b", "kagit2.png"), "BBBB");   // aynı ad, aynı boyut, başka görsel
+        var ka = AppPaths.KeepCopy(a);
+        var kb = AppPaths.KeepCopy(b);
+        Assert.NotEqual(ka, kb);
+        Assert.Equal("BBBB", File.ReadAllText(kb));
+        Assert.Equal(ka, AppPaths.KeepCopy(a));   // aynı içerik yeniden kopyalanmaz
+    }
 }
