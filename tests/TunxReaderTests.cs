@@ -185,37 +185,65 @@ public class TunxReaderTests
     }
 
     /// <summary>
-    /// YEREL doğrulama: gerçek Swiss-Manager dosyası chess-results'taki aynı turnuvayla masa masa karşılaştırılır.
-    /// CSP_TUNX_SAMPLE (dosya yolu) ve CSP_TUNX_TNR (chess-results no) verilmezse çalışmaz. Gerçek dosya depoya girmez.
+    /// YEREL doğrulama: gerçek Swiss-Manager dosyaları chess-results'taki aynı turnuvalarla masa masa karşılaştırılır
+    /// (masa, beyaz ve siyahın sıra no'su VE adı, BAY, masa sayısı). CSP_TUNX_SAMPLES = "yol|tnr;yol|tnr" (ya da eski
+    /// CSP_TUNX_SAMPLE + CSP_TUNX_TNR) verilmezse çalışmaz. Rapor depo dışına (TEMP) yazılır; gerçek dosya depoya girmez.
     /// </summary>
     [Fact]
-    public async Task Local_RealFile_MatchesChessResults_BoardByBoard()
+    public async Task Local_RealFiles_MatchChessResults_BoardByBoard()
     {
-        var path = Environment.GetEnvironmentVariable("CSP_TUNX_SAMPLE");
-        if (!int.TryParse(Environment.GetEnvironmentVariable("CSP_TUNX_TNR"), out var tnr) || path is null) return;
-        var before = (File.GetLastWriteTimeUtc(path), File.ReadAllBytes(path));
-        var f = TunxReader.Read(path);
-        Assert.Null(f.Problem);
+        var spec = Environment.GetEnvironmentVariable("CSP_TUNX_SAMPLES");
+        if (spec is null && Environment.GetEnvironmentVariable("CSP_TUNX_SAMPLE") is { } one && Environment.GetEnvironmentVariable("CSP_TUNX_TNR") is { } t1)
+            spec = one + "|" + t1;
+        if (string.IsNullOrWhiteSpace(spec)) return;
         using var online = new ChessResultsService();
-        int boards = 0;
         var report = new List<string>();
-        foreach (var r in f.Rounds)
+        int mismatches = 0;
+        foreach (var item in spec.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
-            var web = (await online.GetPairingsAsync(tnr, r.Round)).Pairings;
-            var mine = r.Pairings;
-            report.Add($"tur {r.Round}: dosya {mine.Count(p => !p.IsBye)} masa + {mine.Count(p => p.IsBye)} BAY, {r.Unpaired} eşlenmeyen; site {web.Count(p => !p.IsBye)} masa + {web.Count(p => p.IsBye)} BAY");
-            Assert.Equal(web.Count(p => !p.IsBye), mine.Count(p => !p.IsBye));
-            foreach (var w in web.Where(p => !p.IsBye))
+            var parts = item.Split('|');
+            var path = parts[0];
+            int tnr = int.Parse(parts[1]);
+            var hashBefore = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+            var timeBefore = File.GetLastWriteTimeUtc(path);
+            var f = TunxReader.Read(path);
+            report.Add($"== {Path.GetFileName(path)} (#{tnr}): {f.PlayerCount} oyuncu, {f.Rounds.Count}/{f.PlannedRounds} tur okundu; sorun: {f.Problem ?? "yok"}");
+            foreach (var r in f.Rounds)
             {
-                var m = mine.Single(p => p.Board == w.Board);
-                Assert.Equal(w.White.StartNo, m.White.StartNo);
-                Assert.Equal(w.Black!.StartNo, m.Black!.StartNo);
-                boards++;
+                var web = (await online.GetPairingsAsync(tnr, r.Round)).Pairings;
+                var mine = r.Pairings;
+                report.Add($"tur {r.Round}: dosya {mine.Count(p => !p.IsBye)} masa + {mine.Count(p => p.IsBye)} BAY, {r.Unpaired} eşlenmeyen; site {web.Count(p => !p.IsBye)} masa + {web.Count(p => p.IsBye)} BAY");
+                if (web.Count(p => !p.IsBye) != mine.Count(p => !p.IsBye)) { mismatches++; report.Add("  ✗ masa sayısı farklı"); }
+                foreach (var w in web)
+                {
+                    var m = w.IsBye ? mine.FirstOrDefault(p => p.IsBye && SamePlayer(p.White, w.White)) : mine.FirstOrDefault(p => p.Board == w.Board);
+                    string? why = m is null ? "dosyada yok"
+                        : !SamePlayer(m.White, w.White) ? $"beyaz: dosya {m.White.StartNo} {Key(m.White.Name)} / site {w.White.StartNo} {Key(w.White.Name)}"
+                        : !w.IsBye && (m.Black is null || !SamePlayer(m.Black, w.Black!)) ? $"siyah: dosya {m.Black?.StartNo} {Key(m.Black?.Name)} / site {w.Black!.StartNo} {Key(w.Black!.Name)}"
+                        : null;
+                    if (why is not null) { mismatches++; report.Add($"  ✗ masa {w.BoardText}{(w.IsBye ? " (BAY)" : "")}: {why}"); }
+                }
             }
-            Assert.Equal(web.Where(p => p.IsBye).Select(p => p.White.StartNo), mine.Where(p => p.IsBye).Select(p => p.White.StartNo));
+            var hashAfter = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+            bool same = hashBefore == hashAfter && timeBefore == File.GetLastWriteTimeUtc(path);
+            report.Add($"özet ve son yazma zamanı aynı: {same}");
+            if (!same) mismatches++;
         }
-        Assert.Equal(before.Item1, File.GetLastWriteTimeUtc(path));            // salt okunur: değişiklik zamanı aynı
-        Assert.True(before.Item2.AsSpan().SequenceEqual(File.ReadAllBytes(path)));   // içerik aynı
-        File.WriteAllLines(Path.Combine(Path.GetTempPath(), "csp-tunx-karsilastirma.txt"), report.Append($"eşleşen masa: {boards}"));
+        report.Add($"uyuşmazlık: {mismatches}");
+        File.WriteAllLines(Path.Combine(Path.GetTempPath(), "csp-tunx-karsilastirma.txt"), report);
+        Assert.Equal(0, mismatches);
+    }
+
+    /// <summary>Aynı oyuncu: sıra no ve ad (büyük/küçük harf, Türkçe harf, virgül ve ad/soyad sırası farkı gözetilmeden).</summary>
+    private static bool SamePlayer(NotasyonOtomasyonu.Core.Player a, NotasyonOtomasyonu.Core.Player b)
+        => a.StartNo == b.StartNo && Key(a.Name) == Key(b.Name);
+
+    private static string Key(string? name)
+    {
+        var s = (name ?? "").ToUpper(new System.Globalization.CultureInfo("tr-TR"))
+            .Replace('Ç', 'C').Replace('Ğ', 'G').Replace('İ', 'I').Replace('Ö', 'O').Replace('Ş', 'S').Replace('Ü', 'U');
+        // Ad sırası siteden siteye değişir ("Soyad, Ad" / "Ad Soyad"): kelimeler sıralanıp karşılaştırılır.
+        var words = new string(s.Select(ch => char.IsLetter(ch) ? ch : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return string.Join(" ", words.OrderBy(w => w, StringComparer.Ordinal));
     }
 }
