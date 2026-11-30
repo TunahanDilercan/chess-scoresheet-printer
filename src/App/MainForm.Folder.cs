@@ -28,8 +28,18 @@ public partial class MainForm
     private DateTime? _folderShownReadAt;     // ekrandaki tablonun okunduğu an (dosyanın son okumasıyla aynı olmalı)
     private bool _folderLoading;
 
+    /// <summary>
+    /// Arayüz iş parçacığının eşitleme bağlamı (pencere kurulurken oluşturulur). Klasör olayları HER ZAMAN buraya
+    /// gönderilir: klasör açılırken o anki bağlam yakalanınca bazı akışlarda düz (iş parçacığı havuzuna gönderen)
+    /// bağlam geliyordu; kategori listesi başka iş parçacığından kurulup düğmeler ikileniyordu.
+    /// </summary>
+    private WindowsFormsSynchronizationContext _uiContext = null!;
+    private int _uiThreadId;
+
     private void InitFolderUi()
     {
+        _uiThreadId = Environment.CurrentManagedThreadId;
+        _uiContext = new WindowsFormsSynchronizationContext();
         // Kaynak satırı: üç seçenek sığsın diye dosya türleri grubun başlığına taşındı.
         rbFile.Text = "Dosya";
         grpFile.Text = "Dosyadan oku (JSON / CSV / XLSX)";
@@ -177,7 +187,7 @@ public partial class MainForm
         _folderSelRemoved = false;
         _folderTournament = null;
         _txtFolder.Text = dir;
-        try { _folder = new SwissManagerFolder(dir, SynchronizationContext.Current); }
+        try { _folder = new SwissManagerFolder(dir, _uiContext); }
         catch (Exception ex)
         {
             ApplyFolderTitle();
@@ -198,6 +208,11 @@ public partial class MainForm
 
     private void OnFolderChanged(object? sender, FolderChange change)
     {
+        if (Environment.CurrentManagedThreadId != _uiThreadId)
+        {
+            _uiContext.Post(_ => OnFolderChanged(sender, change), null);   // yanlış iş parçacığı: arayüze aktar
+            return;
+        }
         if (sender != _folder || IsDisposed) return;
         if (change.Rescanned && !_folder.Available)
         {
@@ -233,7 +248,21 @@ public partial class MainForm
     }
 
     /// <summary>Kategori düğmeleri: her .TUNx bir kategori (ad dosyadaki turnuva adı; aynı adlar dosya adıyla ayrılır).</summary>
+    private bool _rebuilding, _rebuildAgain;
+
+    /// <summary>Kategori düğmelerini kurar; iç içe çağrılırsa (kurma sürerken gelen olay) iş bitince bir kez daha kurulur.</summary>
     private void RebuildFolderCategories()
+    {
+        if (_rebuilding) { _rebuildAgain = true; return; }
+        _rebuilding = true;
+        try
+        {
+            do { _rebuildAgain = false; RebuildFolderCategoriesCore(); } while (_rebuildAgain);
+        }
+        finally { _rebuilding = false; }
+    }
+
+    private void RebuildFolderCategoriesCore()
     {
         _folderLoading = true;
         _flowFolderCats.Controls.Clear();

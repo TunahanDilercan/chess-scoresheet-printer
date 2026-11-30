@@ -399,6 +399,31 @@ public sealed class FolderSourceTests : IDisposable
         });
     }
 
+    [Fact]
+    public void FolderEvents_StayOnTheUiThread_EvenIfOpenedUnderAPlainContext()
+    {
+        // Gerçek akışta görülen durum: klasör açılırken o anki bağlam Windows Forms'unki değildi; olaylar iş parçacığı
+        // havuzunda işlenip kategori düğmeleri ikileniyordu (3 dosya → 6 düğme).
+        Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi"));
+        var b = Put("b.TUNX", TunxSamples.Build(6, Two, category: "B Kategorisi"));
+        OnSta(app =>
+        {
+            int ui = Environment.CurrentManagedThreadId;
+            var wrongThread = 0;
+            F<FlowLayoutPanel>(app, "_flowFolderCats").ControlAdded += (_, _) => { if (Environment.CurrentManagedThreadId != ui) Interlocked.Increment(ref wrongThread); };
+            var winforms = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());   // düz bağlam
+            try { Open(app, _dir); }
+            finally { SynchronizationContext.SetSynchronizationContext(winforms); }
+            File.WriteAllBytes(b, TunxSamples.Build(6, TunxSamples.Three, category: "B Kategorisi"));   // kayıt olayı
+            Put("c.TUNX", TunxSamples.Build(6, Two, category: "C Kategorisi"));                          // yeni dosya olayı
+            Pump(() => Cats(app).Count == 3 && Cats(app)[1].Text == "B · T3" && Cats(app)[2].Text == "C · T2", what: "olaylar");
+            for (int i = 0; i < 30; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            Assert.Equal(new[] { "A · T3", "B · T3", "C · T2" }, Cats(app).Select(c => c.Text));
+            Assert.Equal(0, wrongThread);
+        });
+    }
+
     // ---- Genel denetim (Codex, bd46f33): önce mevcut kodda yeniden üretildi
     [Fact]
     public void GeneralAudit_ReturningToCachedJsonRestoresItsOwnTitleAndDate()
