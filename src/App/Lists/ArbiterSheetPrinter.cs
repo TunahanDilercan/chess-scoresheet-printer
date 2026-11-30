@@ -229,9 +229,9 @@ public sealed class ArbiterSheetPrinter
     public bool PrintWithPreview(IWin32Window owner, PrintOptions? options = null)
     {
         using var doc = BuildDocument();
-        if (PrintRouter.SkipsPreview(options)) return PrintRouter.Print(doc, owner, PreparePaper, options);
+        if (PrintRouter.SkipsPreview(options)) return PrintRouter.Print(doc, owner, PreparePaper, options, PageCount);
         return PreviewDialog.Show(owner, doc, PageCount, $"{PageCount} sayfa • A4 dikey • hakem eşleştirme kağıdı",
-                                  f => PrintRouter.Print(doc, f, PreparePaper, options));
+                                  f => PrintRouter.Print(doc, f, PreparePaper, options, PageCount));
     }
 
     public void SavePdf(string path)

@@ -1498,6 +1498,11 @@ public partial class MainForm : Form
                 SetStatus($"Yazıcı kağıdı {_config.Layout.PageSize} değil ({printer.PrintedPaper}) — işlem kaydına bakın.", ok: false);
             }
         }
+        else if (Overlay.PrintSending.LastStopped)
+        {
+            SetStatus("■ Baskı durduruldu: kalan kâğıtlar gönderilmedi, yazdırma sırasındaki işlerimiz silindi.", ok: true);
+            Log($"Baskı durduruldu: {baseT.Name} — {DescribeRounds(baseT)}.");
+        }
         else SetStatus("Önizleme kapatıldı; baskı yapılmadı.", ok: true);
         return printed;
     }

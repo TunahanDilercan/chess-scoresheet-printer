@@ -62,13 +62,13 @@ public static class PrintRouter
     /// Belgeyi basar. Sessiz modda doğrudan; değilse yazıcı penceresiyle. <paramref name="preparePaper"/>
     /// seçilen yazıcıya göre kağıdı ayarlar (false = vazgeç).
     /// </summary>
-    /// <returns>true = yazıcıya gönderildi.</returns>
+    /// <returns>true = yazıcıya gönderildi (false: vazgeçildi ya da gönderim Durdur ile kesildi).</returns>
     public static bool Print(PrintDocument doc, IWin32Window owner, Func<PrintDocument, IWin32Window, bool>? preparePaper = null,
-                             PrintOptions? options = null)
+                             PrintOptions? options = null, int totalPages = 0)
     {
         if (!Prepare(doc, owner, preparePaper, options)) return false;
-        doc.Print();
-        return true;
+        // Ayrı STA iş parçacığında: uzun gönderimde pencere donmaz, ilerleme ve Durdur görünür.
+        return PrintSending.Run(doc, owner, totalPages);
     }
 
     /// <summary>

@@ -93,7 +93,7 @@ public sealed class SheetPrinter
     /// Seçilen yazıcı istenen kağıdı desteklemiyorsa kullanıcıyı uyarır.
     /// </summary>
     private bool ChoosePrinterAndPrint(PrintDocument doc, IWin32Window owner, PrintOptions? options = null)
-        => PrintRouter.Print(doc, owner, (d, o) =>
+        => PrintRouter.Print(doc, owner, totalPages: PageCount, preparePaper: (d, o) =>
         {
             // Pencerede başka yazıcı seçilmiş olabilir: kağıt, o yazıcının listesinden seçilmeli.
             var paper = FindPaper(d);
