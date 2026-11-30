@@ -376,6 +376,9 @@ public partial class MainForm
             }
             if (sheets.Count == 0) { SetStatus("Hakem kağıdı için eşleştirme bulunamadı.", ok: false); return; }
             var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? CurrentEventName() : _config.Tournament.Name);
+            if (cfg.AllRounds && Lists.ArbiterSheetsForm.MissingRoundsMessage(cats.Select(c => (c.Name, (IReadOnlyList<int>)_arbiterMissing.GetValueOrDefault(c.Tnr, new List<int>())))) is { } miss
+                && MessageBox.Show(this, miss, "Eksik turlar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+            { SetStatus("Hakem kağıdı basılmadı (eksik turlar).", ok: true); return; }
             var printer = ArbiterSheetPrinter.FromConfig(sheets, eventName, cfg);
             if (printer.PrintWithPreview(this, PrintOptions.ForPages(printer.PageCount)))   // pencereyle aynı kural
             {
@@ -396,7 +399,8 @@ public partial class MainForm
         UpdateConfigFromUi();
         var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? CurrentEventName() : _config.Tournament.Name);
         var ctx = new ArbiterSheetsContext(eventName, cats.Where(c => c.Tnr > 0).ToList(), LoadArbiterSheetAsync, LoadArbiterRoundsAsync,
-                                           _config.ArbiterSheets, () => SaveConfig(), _outputDir);
+                                           _config.ArbiterSheets, () => SaveConfig(), _outputDir,
+                                           c => _arbiterMissing.GetValueOrDefault(c.Tnr, new List<int>()));
         using var f = new ArbiterSheetsForm(ctx) { Icon = Icon };
         f.ShowDialog(this);
     }
@@ -430,12 +434,16 @@ public partial class MainForm
             if (s is null) missing.Add(rd);
             else list.Add(s);
         }
+        _arbiterMissing[cat.Tnr] = missing;   // baskı onayında gösterilir
         if (missing.Count > 0)
             Log($"Uyarı: {cat.Name}: {string.Join(", ", missing)}. tur eşleştirmesi bulunamadı; hakem kağıdına alınmadı.");
         if (r.Max > MaxArbiterRounds)
             Log($"Uyarı: {cat.Name}: {r.Max} turun ilk {MaxArbiterRounds} turu alındı.");
         return list;
     }
+
+    /// <summary>"Bütün turlar" yüklenirken eşleştirmesi bulunamayan turlar (kategori tnr → turlar).</summary>
+    private readonly Dictionary<int, List<int>> _arbiterMissing = new();
 
     /// <summary>Tek seferde alınacak en çok tur (çift devreli 32 kişilik Berger = 62 tur).</summary>
     private const int MaxArbiterRounds = 62;

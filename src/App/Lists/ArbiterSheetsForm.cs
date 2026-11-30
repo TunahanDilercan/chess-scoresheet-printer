@@ -12,7 +12,8 @@ public sealed record ArbiterSheetsContext(
     Func<CategoryRef, Task<List<ArbiterSheet>>> LoadAllRounds,   // döner turnuvada bütün turlar
     ArbiterSheetConfig Config,
     Action SaveConfig,
-    string OutputDir);
+    string OutputDir,
+    Func<CategoryRef, IReadOnlyList<int>>? MissingRounds = null);   // "bütün turlar"da eşleştirmesi bulunamayan turlar
 
 /// <summary>
 /// Hakem eşleştirme kağıtları: hangi kategorilerin basılacağı, tur, sayfa düzeni (her kategori ayrı,
@@ -384,15 +385,34 @@ public sealed class ArbiterSheetsForm : AppForm
     }
 
     // ================= Çıktı =================
+    /// <summary>
+    /// Eksik turlar baskı onayında açıkça (yalnız işlem kaydında değil): "A: 3, 5. tur kâğıda girmedi". true = devam.
+    /// </summary>
+    internal static string? MissingRoundsMessage(IEnumerable<(string Category, IReadOnlyList<int> Missing)> missing)
+    {
+        var lines = missing.Where(m => m.Missing.Count > 0).Select(m => $"• {m.Category}: {string.Join(", ", m.Missing)}. tur").ToList();
+        return lines.Count == 0 ? null
+            : "Şu turların eşleştirmesi bulunamadı; bu turlar hakem kâğıdına GİRMEDİ:\n\n" + string.Join("\n", lines) +
+              "\n\nYine de devam edilsin mi?";
+    }
+
+    private bool ConfirmMissingRounds()
+    {
+        if (_ctx.MissingRounds is null || !_chkAllRounds.Checked) return true;
+        var names = Selected().Select(s => s.Category).ToHashSet();
+        var msg = MissingRoundsMessage(_ctx.Categories.Where(c => names.Contains(c.Name)).Select(c => (c.Name, _ctx.MissingRounds(c))));
+        return msg is null || MessageBox.Show(this, msg, "Eksik turlar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+    }
+
     private void Print()
     {
-        if (_printer is null) return;
+        if (_printer is null || !ConfirmMissingRounds()) return;
         if (_printer.PrintWithPreview(this, PrintOptions.ForPages(_printer.PageCount))) _lblStatus.Text = $"✓ {_printer.PageCount} sayfa yazıcıya gönderildi.";
     }
 
     private void SavePdf()
     {
-        if (_printer is null) return;
+        if (_printer is null || !ConfirmMissingRounds()) return;
         Directory.CreateDirectory(_ctx.OutputDir);
         using var dlg = new SaveFileDialog
         {

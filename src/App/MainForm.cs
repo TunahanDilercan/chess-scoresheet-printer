@@ -943,6 +943,7 @@ public partial class MainForm : Form
         int prevLatest = _roundCache.TryGetValue(sel.Tnr, out var pr) ? pr.Current : selRound;
         var before = SnapshotRounds(cats); // yeni tur gelen kategoriler vurgulansın
         foreach (var c in cats) _roundCache.Remove(c.Tnr);
+        _online.ForgetPages();   // Berger sayfası da tazelensin
         foreach (var c in cats) UpdateQuickButton(c); // "…" — yenileniyor
 
         SetStatus("Turlar yenileniyor…", ok: true);

@@ -15,6 +15,17 @@ public class ArbiterRoundsTextTests
     [InlineData(new[] { 1, 3, 5 }, "1, 3, 5")]
     public void RoundsText_ShowsGaps(int[] rounds, string expected) => Assert.Equal(expected, ArbiterSheetsForm.RoundsText(rounds));
 
+    [Fact]
+    public void MissingRounds_AreSpelledOutForTheConfirmation()
+    {
+        var msg = ArbiterSheetsForm.MissingRoundsMessage(new (string, IReadOnlyList<int>)[] { ("A", new[] { 3, 5 }), ("B", Array.Empty<int>()) });
+        Assert.NotNull(msg);
+        Assert.Contains("• A: 3, 5. tur", msg);
+        Assert.DoesNotContain("• B", msg);
+        Assert.Contains("GİRMEDİ", msg);
+        Assert.Null(ArbiterSheetsForm.MissingRoundsMessage(new (string, IReadOnlyList<int>)[] { ("A", Array.Empty<int>()) }));
+    }
+
     [Theory]
     [InlineData(1, false)]
     [InlineData(2, true)]

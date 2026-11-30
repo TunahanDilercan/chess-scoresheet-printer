@@ -203,4 +203,68 @@ public class PerformanceTests : IDisposable
             f.Close();
         });
     }
+
+    // ---- Genel denetim (Codex, bd46f33): önce mevcut kodda yeniden üretildi
+    [Fact]
+    public void GeneralAudit_VisitedPreviewBitmapsAreEvicted()
+    {
+        OnSta(() =>
+        {
+            var ctor = typeof(PagePreviewDialog).GetConstructors(BindingFlags.NonPublic | BindingFlags.Instance).Single();
+            using var window = (Form)ctor.Invoke(new object[] {
+                "audit", 40, new SizeF(595, 842),
+                (Action<Graphics, int>)((g, _) => g.FillRectangle(Brushes.Black, 10, 10, 50, 50)),
+                "", (Func<IWin32Window, bool>)(_ => true)
+            });
+            window.WindowState = FormWindowState.Normal;
+            window.StartPosition = FormStartPosition.Manual;
+            window.Location = new Point(-5000, -5000);
+            window.Size = new Size(900, 900);
+            window.ShowInTaskbar = false;
+            window.Show();
+            var cache = (Dictionary<int, Bitmap>)typeof(PagePreviewDialog)
+                .GetField("_pages", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+            const int visited = 25;
+            for (int index = 0; index < visited; index++)
+            {
+                Call<object?>(window, "ShowPage", index);
+                PumpUntil(() => cache.ContainsKey(index), 3000);
+                Assert.Contains(index, cache.Keys);
+            }
+            var count = cache.Count;
+            var rawBytes = cache.Values.Sum(bitmap => ((bitmap.Width * 3L + 3) & ~3L) * bitmap.Height);
+            window.Close();
+            Assert.True(count < visited, $"{visited} visited pages, {count} cached, {rawBytes / 1048576d:F1} MiB raw bitmap pixels");
+        });
+    }
+
+    [Fact]
+    public async Task GeneralAudit_Online404IsNotRetried()
+    {
+        using var handler = new MissingHandler();
+        using var http = new HttpClient(handler);
+        using var client = new ChessResultsClient(http);
+        var timer = Stopwatch.StartNew();
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.FetchAsync("https://example.invalid/fixture"));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, error.StatusCode);
+        Assert.True(handler.Calls == 1, $"404 made {handler.Calls} requests in {timer.ElapsedMilliseconds} ms");
+    }
+
+    private sealed class MissingHandler : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+        }
+    }
+
+    [Fact]
+    public void GeneralAudit_TunxPlayedGamesCanBeShownInTheResultList()
+    {
+        var bytes = TunxSamples.Build(6, TunxSamples.Three);
+        var round = NotasyonOtomasyonu.Parsers.TunxReader.Parse(bytes).ToTournament(1);
+        Assert.All(round.Pairings.Where(pair => !pair.IsBye), pair => Assert.False(string.IsNullOrWhiteSpace(pair.Result)));
+    }
 }

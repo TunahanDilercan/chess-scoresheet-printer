@@ -398,4 +398,152 @@ public sealed class FolderSourceTests : IDisposable
             Assert.NotEqual("JSON Turnuvası", Cfg(app).Tournament.Name);
         });
     }
+
+    // ---- Genel denetim (Codex, bd46f33): önce mevcut kodda yeniden üretildi
+    [Fact]
+    public void GeneralAudit_ReturningToCachedJsonRestoresItsOwnTitleAndDate()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, Two, category: "A Kategorisi", date: 20261128));
+        var json = Path.Combine(_dir, "eslesmeler.json");
+        File.WriteAllText(json, """{"name":"Ornek JSON Kupasi","roundNo":1,"date":"2026-08-05","pairings":[{"board":1,"white":{"name":"Oyuncu 1"},"black":{"name":"Oyuncu 2"}}]}""");
+        OnSta(app =>
+        {
+            F<RadioButton>(app, "rbFile").Checked = true;
+            Call(app, "TryPreviewFile", json);
+            var before = (Tournament)Call(app, "BuildTournament")!;
+            Open(app, _dir);
+            F<RadioButton>(app, "rbFile").Checked = true;
+            var after = (Tournament)Call(app, "BuildTournament")!;
+            Assert.Equal((before.Name, before.Date), (after.Name, after.Date));
+        });
+    }
+
+    [Fact]
+    public void GeneralAudit_SameEventAndRoundDifferentCategoriesGetDifferentSuggestedPdfPaths()
+    {
+        var name = typeof(MainForm).GetMethod("BuildFileName", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var a = new Tournament("Deneme Kupası", 2, new[] { new Pairing(1, new Player(1, "A"), new Player(2, "B"), Category: "8 Yaş") });
+        var b = a with { Pairings = new[] { a.Pairings[0] with { Category = "10 Yaş" } } };
+        Assert.NotEqual(name.Invoke(null, new object[] { a, "_overlay" }), name.Invoke(null, new object[] { b, "_overlay" }));
+    }
+
+    [Fact]
+    public void GeneralAudit_LongFolderTitleKeepsTheRenameLinkInsideItsPanel()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, Two));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            var cfg = F<AppConfig>(app, "_config");
+            cfg.Online.SwissManagerTitles[Folder(app).Dir] =
+                "Şehirlerarası Cumhuriyet Kupası Gençler ve Yıldızlar Kategorileri Satranç Turnuvası 2026 Final Etabı";
+            Call(app, "ApplyFolderTitle");
+            var group = F<GroupBox>(app, "grpFolder");
+            var link = F<LinkLabel>(app, "_lnkFolderRename");
+            group.PerformLayout();
+            Assert.True(link.Right <= group.ClientSize.Width, $"rename link {link.Right}px, group {group.ClientSize.Width}px");
+        });
+    }
+
+    [Fact]
+    public void GeneralAudit_TruncatedTunxFooterIsNotAcceptedAsACleanSave()
+    {
+        var complete = TunxSamples.Build(6, Two);
+        var footerStart = complete.AsSpan().IndexOf(new byte[] { 0xD3, 0xFF, 0x89, 0x44 });
+        Assert.True(footerStart > 0);
+        try
+        {
+            var parsed = NotasyonOtomasyonu.Parsers.TunxReader.Parse(complete[..(footerStart + 3)]);
+            Assert.NotNull(parsed.Problem);
+        }
+        catch (NotasyonOtomasyonu.Parsers.ParseException) { }
+    }
+
+    [Fact]
+    public void GeneralAudit_TheSecondCategoryDoesNotOverwriteExistingPdf()
+    {
+        var name = typeof(MainForm).GetMethod("BuildFileName", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var first = new Tournament("Kupa", 2, new[] { new Pairing(1, new Player(1, "A"), new Player(2, "B"), Category: "8 Yaş") });
+        var second = first with { Pairings = new[] { first.Pairings[0] with { Category = "10 Yaş" } } };
+        string MakePath(Tournament tournament) =>
+            Path.Combine(_dir, (string)name.Invoke(null, new object[] { tournament, "_overlay" })!);
+        var tpl = new OverlayTemplate { Fields = { new OverlayField { Kind = FieldKind.FreeText, StaticText = "Birinci" } } };
+        NotasyonOtomasyonu.App.Overlay.OverlayPdfRenderer.Render(tpl, first, MakePath(first));
+        var old = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(MakePath(first)));
+        tpl.Fields[0].StaticText = "İkinci";
+        NotasyonOtomasyonu.App.Overlay.OverlayPdfRenderer.Render(tpl, second, MakePath(second));
+        var after = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(MakePath(first)));
+        Assert.Equal(old, after);
+    }
+
+    [Fact]
+    public void GeneralAudit_DuplicateBoardDoesNotPrintUncheckedRow()
+    {
+        var json = Path.Combine(_dir, "cift-masa.json");
+        File.WriteAllText(json, """
+            {"name":"Deneme","roundNo":1,"pairings":[
+              {"board":1,"white":{"name":"Hariç"},"black":{"name":"Oyuncu 2"}},
+              {"board":1,"white":{"name":"Seçili"},"black":{"name":"Oyuncu 4"}}]}
+            """);
+        OnSta(app =>
+        {
+            F<RadioButton>(app, "rbFile").Checked = true;
+            Call(app, "TryPreviewFile", json);
+            F<DataGridView>(app, "dgvPairings").Rows[0].Cells["colPrint"].Value = false;
+            try
+            {
+                var result = (Tournament)Call(app, "BuildTournament")!;
+                Assert.DoesNotContain(result.Pairings, row => row.White.Name == "Hariç");
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException?.GetType().Name == "UserMessageException") { }
+        });
+    }
+
+    [Fact]
+    public void GeneralAudit_LateEventMetadataCannotClearActiveFileSource()
+    {
+        var json = Path.Combine(_dir, "aktif.json");
+        File.WriteAllText(json, """{"name":"Aktif JSON","roundNo":1,"pairings":[{"board":1,"white":{"name":"Oyuncu 1"},"black":{"name":"Oyuncu 2"}}]}""");
+        OnSta(app =>
+        {
+            using var handler = new PendingAuditEvent();
+            using var http = new HttpClient(handler);
+            using var client = new NotasyonOtomasyonu.Online.ChessResultsClient(http);
+            using var service = new NotasyonOtomasyonu.Online.ChessResultsService(client);
+            F<NotasyonOtomasyonu.Online.ChessResultsService>(app, "_online").Dispose();
+            Info("_online").SetValue(app, service);
+            F<RadioButton>(app, "rbOnline").Checked = true;
+            var load = (Task)Call(app, "LoadEventAsync", 901001, true, true)!;
+            Assert.False(load.IsCompleted);
+            F<RadioButton>(app, "rbFile").Checked = true;
+            Call(app, "TryPreviewFile", json);
+            Assert.Equal("Aktif JSON", Grid(app)!.Name);
+            handler.Complete();
+            Pump(() => load.IsCompleted, what: "late event response");
+            load.GetAwaiter().GetResult();
+            Assert.Equal("Aktif JSON", Grid(app)?.Name);
+            Assert.Equal("Aktif JSON", ((Tournament)Call(app, "BuildTournament")!).Name);
+        });
+    }
+
+    private sealed class PendingAuditEvent : HttpMessageHandler
+    {
+        private readonly TaskCompletionSource<bool> _incoming = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Complete() => _incoming.TrySetResult(true);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            await _incoming.Task.WaitAsync(token);
+            return new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                    <html><body><h2>Eski Çevrimiçi Turnuva</h2><table>
+                    <tr><td>Turnuva Tipi</td><td>İsviçre Sistemi</td></tr>
+                    <tr><td>Tarih</td><td>2026/11/29</td></tr>
+                    </table></body></html>
+                    """)
+            };
+        }
+    }
 }

@@ -108,7 +108,7 @@ public sealed class ChessResultsService : IDisposable
         {
             try
             {
-                var pairHtml = await _client.FetchAsync(ChessResultsClient.PairingsUrl(tnr, 1), ct).ConfigureAwait(false);
+                var pairHtml = await RoundRobinPageAsync(tnr, ct).ConfigureAwait(false);
                 var sections = ChessResultsParser.ParseRoundSections(pairHtml)
                     .Where(s => s.Round is not null).OrderBy(s => s.Round).ToList();
                 if (sections.Count > 0)
@@ -127,6 +127,22 @@ public sealed class ChessResultsService : IDisposable
         return info;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (string Html, DateTime At)> _rrPages = new();
+
+    /// <summary>Döner turnuva sayfasının bellekte tutulduğu süre (toplu yüklemeler için; F5 <see cref="ForgetPages"/> ile tazeler).</summary>
+    internal static TimeSpan RoundRobinPageTtl = TimeSpan.FromSeconds(20);
+
+    private async Task<string> RoundRobinPageAsync(int tnr, CancellationToken ct)
+    {
+        if (_rrPages.TryGetValue(tnr, out var c) && DateTime.UtcNow - c.At < RoundRobinPageTtl) return c.Html;
+        var html = await _client.FetchAsync(ChessResultsClient.PairingsUrl(tnr, 1), ct).ConfigureAwait(false);
+        _rrPages[tnr] = (html, DateTime.UtcNow);
+        return html;
+    }
+
+    /// <summary>Bellekteki sayfaları unutur (yenile/F5: sonuçlar ve yeni turlar sitede değişmiş olabilir).</summary>
+    public void ForgetPages() => _rrPages.Clear();
+
     /// <summary>
     /// Seçili kategori (tnr) + turun eşleştirmesini çeker. Takım turnuvasında maç listesi değil
     /// maç bazlı MASA eşleştirmesi (art=3) okunur; sistem bilinmiyorsa sayfadan anlaşılır.
@@ -139,7 +155,10 @@ public sealed class ChessResultsService : IDisposable
                 await _client.FetchAsync(ChessResultsClient.TeamBoardsUrl(tnr, round), ct).ConfigureAwait(false),
                 tnr, round, system);
 
-        var html = await _client.FetchAsync(ChessResultsClient.PairingsUrl(tnr, round), ct).ConfigureAwait(false);
+        // Berger: bütün turlar tek sayfada; her tur için yeniden indirilmez (hakem kâğıdı "tüm turlar" 7 tur = 1 istek).
+        var html = system == TournamentSystem.RoundRobin
+            ? await RoundRobinPageAsync(tnr, ct).ConfigureAwait(false)
+            : await _client.FetchAsync(ChessResultsClient.PairingsUrl(tnr, round), ct).ConfigureAwait(false);
         if (system == TournamentSystem.Unknown && ChessResultsParser.IsTeamMatchList(html))
             return ChessResultsParser.ParsePairings(
                 await _client.FetchAsync(ChessResultsClient.TeamBoardsUrl(tnr, round), ct).ConfigureAwait(false),
