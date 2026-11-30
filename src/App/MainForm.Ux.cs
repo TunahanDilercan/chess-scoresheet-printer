@@ -108,6 +108,11 @@ public partial class MainForm
         grpPairings.Controls.Add(_btnStopPrint);
         new ToolTip().SetToolTip(_btnStopPrint, "Bu programın gönderdiği ve henüz basılmamış yazdırma işlerini iptal eder (başka programların işlerine dokunmaz).");
         new ToolTip().SetToolTip(_btnQueue, "Hedef yazıcının yazdırma sırasını açar: bekleyen, takılan ya da hatalı işleri görün, iptal edin (Ctrl+Q).");
+        // Genişlikler yazıya ve yere göre hesaplanır (sabit genişlikler dar pencerede/yüksek ölçekte yazıcı düğmesini ezer).
+        foreach (var b in new[] { _btnPrinter, _btnQueue, _btnStopPrint }) b.Anchor = (btnPrint.Anchor & (AnchorStyles.Top | AnchorStyles.Bottom)) | AnchorStyles.Left;
+        btnPrint.SizeChanged += (_, _) => LayoutPrinterRow();
+        btnPrint.LocationChanged += (_, _) => LayoutPrinterRow();
+        LayoutPrinterRow();
 
         foreach (var item in _gridListMenu.Items.OfType<ToolStripMenuItem>())
             item.ShortcutKeyDisplayString = item.Text!.Contains("Hakem") ? "Ctrl+H" : item.Text.Contains("eşleştirme") ? "Ctrl+E" : "Ctrl+R";
@@ -115,6 +120,32 @@ public partial class MainForm
     }
 
     private Button? _btnPrinter, _btnQueue, _btnStopPrint;
+
+    /// <summary>
+    /// Yazdır düğmesinin altındaki satır: yazıcı (tercihler) en geniş düğmedir ve satırın en az yarısını alır. Yer
+    /// daralırsa önce "Yazdırma sırası" "Sıra" olur, sonra iki küçük düğme yalnız simge kalır (ipuçları ve erişilebilir
+    /// adlar yerinde).
+    /// </summary>
+    internal void LayoutPrinterRow()
+    {
+        if (_btnPrinter is null || _btnQueue is null || _btnStopPrint is null) return;
+        int gap = UiScale.Px(4), total = btnPrint.Width, pad = UiScale.Px(34);
+        int W(Button b, string text) => text.Length == 0 ? UiScale.Px(30) : TextRenderer.MeasureText(text, b.Font).Width + pad;
+        foreach (var (queue, stop) in new[] { ("Yazdırma sırası", "Durdur"), ("Sıra", "Durdur"), ("Sıra", ""), ("", "") })
+        {
+            int qw = W(_btnQueue, queue), sw = W(_btnStopPrint, stop), pw = total - qw - sw - 2 * gap;
+            if (pw >= total / 2 || queue.Length == 0)
+            {
+                _btnQueue.Text = queue; _btnStopPrint.Text = stop;
+                _btnQueue.AccessibleName = "Yazdırma sırası"; _btnStopPrint.AccessibleName = "Yazdırmayı durdur";
+                int top = btnPrint.Bottom + gap, x = btnPrint.Left;
+                _btnPrinter.SetBounds(x, top, Math.Max(pw, UiScale.Px(60)), _btnPrinter.Height);
+                _btnQueue.SetBounds(_btnPrinter.Right + gap, top, qw, _btnPrinter.Height);
+                _btnStopPrint.SetBounds(_btnQueue.Right + gap, top, sw, _btnPrinter.Height);
+                return;
+            }
+        }
+    }
 
     /// <summary>Programın gönderdiği, yazdırma sırasında bekleyen işleri siler (arka planda: ağ yazıcısında pencere donmaz).</summary>
     private async void StopPrinting()
@@ -140,7 +171,8 @@ public partial class MainForm
     private void OpenSystemPrinterDialog()
     {
         using var doc = new System.Drawing.Printing.PrintDocument();
-        Overlay.PrintRouter.ApplyTarget(doc);
+        try { Overlay.PrintRouter.ApplyTarget(doc); }
+        catch (Overlay.PrinterWaitCanceledException ex) { SetStatus(ex.Message, ok: false); return; }
         using var pd = new PrintDialog { Document = doc, UseEXDialog = true, AllowSomePages = false, AllowPrintToFile = false, AllowSelection = false };
         if (pd.ShowDialog(this) != DialogResult.OK) return;
         var name = doc.PrinterSettings.PrinterName;
@@ -151,6 +183,7 @@ public partial class MainForm
         Overlay.PrintRouter.Config = _config.Printing;
         UpdatePrintButtonsForSilent();
         if (saved) SetStatus($"Yazıcı: {name}" + (_config.Printing.Copies > 1 ? $" • {_config.Printing.Copies} kopya" : "") + " — tercihler kaydedildi.", ok: true);
+        WarmPrinters();
     }
 
     /// <summary>
@@ -161,6 +194,7 @@ public partial class MainForm
     {
         var name = Overlay.PrintRouter.TargetName;
         if (string.IsNullOrWhiteSpace(name)) { SetStatus("Yazıcı bulunamadı: Windows'ta varsayılan yazıcı yok.", ok: false); return; }
+        if (!Overlay.PrinterWarmup.EnsureReady(name, this)) { SetStatus($"“{name}” yazıcısına bağlanılamadı; tercihler açılmadı.", ok: false); return; }
         var result = Overlay.PrinterPreferences.Edit(this, name, _config.Printing.DevModes.GetValueOrDefault(name));
         if (result is null) return;   // vazgeçildi ya da yazıcı açılamadı
         _config.Printing.DevModes[name] = result;
@@ -193,12 +227,47 @@ public partial class MainForm
         if (saved) SetStatus("Yazıcı ayarları kaydedildi: " + Overlay.PrintRouter.TargetName, ok: true);
     }
 
-    /// <summary>Yazıcı satırının yazısı ("HP LaserJet • Tepsi 2 • doğrudan · değiştir").</summary>
+    /// <summary>Yazıcı satırının yazısı ("HP LaserJet • Tepsi 2 • doğrudan · tercihler"; bağlanırken "· bağlanıyor…").</summary>
     private void UpdatePrinterButton()
     {
         if (_btnPrinter is null) return;
-        _btnPrinter.Text = Overlay.PrinterSettingsPanel.Summary(_config.Printing) + " · değiştir";
+        var target = Overlay.PrintRouter.TargetName;
+        var waiting = Overlay.PrinterWarmup.Pending(target);
+        _btnPrinter.Text = Overlay.PrinterSettingsPanel.Summary(_config.Printing) +
+                           (waiting is null ? " · tercihler" : waiting > TimeSpan.FromSeconds(5) ? " · yanıt bekleniyor…" : " · bağlanıyor…");
     }
+
+    /// <summary>
+    /// Hedef yazıcılara (ve çoklu yazıcı listesine) arka planda bağlanır: ağ yazıcısının ilk yanıtı dakikayı bulabilir,
+    /// bu sırada program kullanılabilir kalır. Bağlantı bitince yazıcı satırı güncellenir.
+    /// </summary>
+    private void WarmPrinters()
+    {
+        foreach (var p in new[] { Overlay.PrintRouter.TargetName }.Concat(Overlay.PrintRouter.MultiTargets()).Distinct(StringComparer.OrdinalIgnoreCase))
+            Overlay.PrinterWarmup.Warm(p);
+        UpdatePrinterButton();
+        if (Overlay.PrinterWarmup.Pending(Overlay.PrintRouter.TargetName) is not null) _printerRowTimer.Start();
+    }
+
+    private void InitPrinterWarmup()
+    {
+        _printerRowTimer.Tick += (_, _) =>
+        {
+            UpdatePrinterButton();
+            if (Overlay.PrinterWarmup.Pending(Overlay.PrintRouter.TargetName) is null) _printerRowTimer.Stop();
+        };
+        Action<string> done = p =>
+        {
+            if (IsDisposed || !IsHandleCreated) return;
+            try { BeginInvoke(new Action(UpdatePrinterButton)); } catch (InvalidOperationException) { }
+        };
+        Overlay.PrinterWarmup.Completed += done;
+        FormClosed += (_, _) => { Overlay.PrinterWarmup.Completed -= done; _printerRowTimer.Dispose(); };
+        WarmPrinters();
+    }
+
+    /// <summary>Bağlantı sürerken yazıcı satırını tazeler ("bağlanıyor…" → "yanıt bekleniyor…" → "tercihler").</summary>
+    private readonly System.Windows.Forms.Timer _printerRowTimer = new() { Interval = 1000 };
 
     private bool LogExpanded => _config?.Layout.LogExpanded ?? false;
 

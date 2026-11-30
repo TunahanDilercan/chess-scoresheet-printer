@@ -114,6 +114,8 @@ public sealed class SheetPrinter
     private PrintDocument BuildDocument()
     {
         var doc = new PrintDocument { DocumentName = $"{_t.Name} - {_t.RoundNo}. tur notasyon" };
+        // Önce hedef yazıcı (bağlantısı beklenir): kâğıt boyutu Windows varsayılanından değil baskının gideceği yazıcıdan okunur.
+        PrintRouter.ApplyTarget(doc);
         doc.DefaultPageSettings.PaperSize = FindPaper(doc) ?? doc.DefaultPageSettings.PaperSize;
         doc.DefaultPageSettings.Landscape = false;
         doc.OriginAtMargins = false;

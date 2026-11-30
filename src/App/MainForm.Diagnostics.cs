@@ -41,6 +41,7 @@ public partial class MainForm
                       $"Kayıtlı yazıcı tercihleri: {(pc.DevModes.ContainsKey(target) ? "var (her baskıda uygulanır)" : "yok")}");
         try
         {
+            if (!Overlay.PrinterWarmup.EnsureReady(target, this)) { sb.AppendLine("Uyarı: Yazıcıya bağlanmayı beklemekten vazgeçildi."); throw new OperationCanceledException(); }
             var ps = new PrinterSettings { PrinterName = target };
             if (!ps.IsValid) sb.AppendLine("Uyarı: Yazıcı bulunamadı ya da erişilemiyor.");
             else

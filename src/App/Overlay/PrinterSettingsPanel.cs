@@ -99,6 +99,7 @@ public sealed class PrinterSettingsPanel : UserControl
         _btnPrefs.Click += (_, _) =>
         {
             var name = PrinterNameOf(_printer.SelectedItem as string);
+            if (!PrinterWarmup.EnsureReady(name, FindForm())) return;
             var result = PrinterPreferences.Edit(FindForm()!, name, _devModes.GetValueOrDefault(name));
             if (result is not null) _devModes[name] = result;
             UpdatePrefsLabel();
@@ -167,6 +168,26 @@ public sealed class PrinterSettingsPanel : UserControl
     private void FillTrays(string? select, string? selectA5)
     {
         var printer = _printer.SelectedItem as string;
+        var name = printer == DefaultPrinterItem || printer is null ? PrintRouter.DefaultPrinter() : printer;
+        if (!PrinterWarmup.IsReady(name))
+        {
+            // Ağ yazıcısına ilk bağlantı uzun sürebilir: tepsiler bağlantı bitince dolar, pencere donmaz.
+            _tray.Items.Clear(); _tray.Items.Add("Yazıcıya bağlanılıyor…"); _tray.SelectedIndex = 0;
+            _trayA5.Items.Clear(); _trayA5.Items.Add("Yazıcıya bağlanılıyor…"); _trayA5.SelectedIndex = 0;
+            _tray.Enabled = _trayA5.Enabled = false;
+            PrinterWarmup.Warm(name).ContinueWith(_ =>
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                BeginInvoke(new Action(() =>
+                {
+                    if (IsDisposed || !Equals(_printer.SelectedItem as string, printer)) return;
+                    _tray.Enabled = _trayA5.Enabled = true;
+                    FillTrays(select, selectA5);
+                }));
+            }, TaskScheduler.Default);
+            return;
+        }
+        _tray.Enabled = _trayA5.Enabled = true;
         var sources = PrintRouter.PaperSources(printer == DefaultPrinterItem ? null : printer);
         _tray.Items.Clear();
         _tray.Items.Add(AutoTrayItem);

@@ -131,6 +131,7 @@ public partial class MainForm : Form
         ApplyTheme(); // genel görsel cila (hover/flat, başlıklar, palet)
         ComboKeySearch.AttachAll(this); // il/turnuva listelerinde harfle seçim (I → Iğdır, Isparta …)
         UpdatePrintButtonsForSilent();
+        InitPrinterWarmup();            // yazıcıya arka planda bağlan (ağ yazıcısı dakikaya yakın sürebilir)
         UpdateProvinceLogo();
 
         // İlk açılışta: hatırlanan turnuva varsa otomatik yükle + eşleştirmeleri çek.
@@ -1524,6 +1525,7 @@ public partial class MainForm : Form
             UpdateProvinceLogo();
             Overlay.PrintRouter.Config = _config.Printing;
             UpdatePrintButtonsForSilent();
+            WarmPrinters();   // yazıcı değiştiyse yenisine arka planda bağlan
             if (HasDefaultProvince && !Equals(cboProvince.SelectedItem, _config.Online.Province))
                 cboProvince.SelectedItem = _config.Online.Province; // Ayarlar'da değişen varsayılan il
             SaveConfig();

@@ -50,6 +50,7 @@ public static class PrintRouter
     {
         try
         {
+            if (!PrinterWarmup.EnsureReady(string.IsNullOrWhiteSpace(printer) ? DefaultPrinter() : printer)) return Array.Empty<string>();
             var ps = new PrinterSettings();
             if (!string.IsNullOrWhiteSpace(printer)) ps.PrinterName = printer;
             return ps.PaperSources.Cast<PaperSource>().Select(s => s.SourceName).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().ToList();
@@ -77,7 +78,8 @@ public static class PrintRouter
     public static bool Prepare(PrintDocument doc, IWin32Window owner, Func<PrintDocument, IWin32Window, bool>? preparePaper = null,
                                PrintOptions? options = null)
     {
-        ApplyTarget(doc, options?.Printer);
+        try { ApplyTarget(doc, options?.Printer); }
+        catch (PrinterWaitCanceledException) { return false; }   // yazıcı bağlantısını beklemekten vazgeçildi: baskı yok
         if (ShowsDialog(options))
         {
             using var pd = new PrintDialog { Document = doc, UseEXDialog = true, AllowSomePages = false };
@@ -123,6 +125,9 @@ public static class PrintRouter
         }
         else if (!string.IsNullOrWhiteSpace(Config.PrinterName) && TargetAvailable)
             doc.PrinterSettings.PrinterName = Config.PrinterName;
+        // Yazıcıya ilk dokunuş ağ yazıcısında dakikaya yakın sürebilir: bağlantı bitmeden pencere donmasın.
+        var target = doc.PrinterSettings.PrinterName;
+        if (!PrinterWarmup.EnsureReady(target)) throw new PrinterWaitCanceledException(target);
         // Yazıcının kendi tercihleri (sessiz mod vb.); kağıt ve yön sonra programca ayarlanır.
         if (Config.DevModes.TryGetValue(doc.PrinterSettings.PrinterName, out var devmode))
             PrinterPreferences.Apply(doc, devmode);
