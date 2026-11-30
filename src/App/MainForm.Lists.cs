@@ -295,6 +295,8 @@ public partial class MainForm
         // Dosya / Swiss-Manager klasörü: elimizdeki eşleştirmeden (sıralama yok).
         if (FolderPrintBlockReason() is { } blocked) { SetStatus(blocked, ok: false); return; }
         var t = GridListTournament();
+        if (results && rbFolder.Checked && !t.Pairings.Any(p => !p.IsBye && !string.IsNullOrWhiteSpace(p.Result)))
+            SetStatus("Bu turun sonuçları Swiss-Manager dosyasında henüz yok; liste boş sonuç sütunuyla açılıyor.", ok: false);
         var block = new ListBlock(t.Name, t.Pairings.FirstOrDefault()?.Category ?? "", new[] { ListPrinter.RoundSection(t, t.RoundNo, results, null) });
         await ShowListAsync(new[] { block }, results);
     }

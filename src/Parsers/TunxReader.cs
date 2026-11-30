@@ -62,6 +62,12 @@ public static class TunxReader
     private const int HeaderSize = 0x6C, PlayerStrings = 30, PlayerNumeric = 110, RecordSize = 21;
     private const ushort Bye = 0xFFFF, NotPaired = 0xFFFE;
 
+    /// <summary>
+    /// En büyük kabul edilen dosya. Ölçüm: 28 oyuncu/5 tur = 15 KB, 400 oyuncu/11 tur sentetik ≈ 0,7 MB (oyuncu kaydı
+    /// ~180 B, eşleşme 21 B). 32 MB, bilinen en büyük açık turnuvaların çok üstünde; daha büyüğü yanlış seçilmiş dosyadır.
+    /// </summary>
+    public const long MaxFileBytes = 32L * 1024 * 1024;
+
     /// <summary>Dosya okunurken değişti (Swiss-Manager yazıyor): kısa süre sonra yeniden denenmeli.</summary>
     public sealed class FileChangingException : IOException
     {
@@ -77,6 +83,8 @@ public static class TunxReader
         var before = new FileInfo(path);
         if (!before.Exists) throw new ParseException($"Dosya bulunamadı: {path}");
         long len = before.Length;
+        if (len > MaxFileBytes)
+            throw new ParseException($"Dosya bir Swiss-Manager turnuva dosyası için çok büyük ({len / 1048576.0:0.0} MB); yanlış dosya olabilir.");
         var stamp = before.LastWriteTimeUtc;
         byte[] data;
         using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
@@ -136,12 +144,17 @@ public static class TunxReader
 
         // Eşleşme bölümü bir sonraki bölüm işaretine ("?? FF 89 44") kadar: gerçek kayıtta beyaz no 0xFF00'ı geçemez.
         var records = new List<(ushort W, ushort B, ushort R)>();
+        bool sectionEnded = false;
         for (int o = pai + 4; o + 4 <= b.Length; o += RecordSize)
         {
-            if (b[o + 1] == 0xFF && b[o + 2] == 0x89 && b[o + 3] == 0x44) break;
+            if (b[o + 1] == 0xFF && b[o + 2] == 0x89 && b[o + 3] == 0x44) { sectionEnded = true; break; }
             if (o + RecordSize > b.Length) throw new ParseException("Eşleşme bölümü yarım (dosya kesik olabilir).");
             records.Add((U16(b, o), U16(b, o + 2), U16(b, o + 4)));
         }
+        // Swiss-Manager eşleşmelerden sonra başka bölümler yazar (gerçek dosyalarda hep var): işaret yoksa dosya kaydedilirken
+        // kesilmiştir; son tur eksik okunup tamamlanmış sayılmasın.
+        if (!sectionEnded)
+            throw new ParseException("Swiss-Manager dosyası yarım kaydedilmiş (dosya sonu eksik); kayıt bitince yeniden okunacak.");
 
         var (rounds, problem) = SplitRounds(records, n, players);
         return new TunxFile(name, category, date, plannedRounds, n, players, rounds, problem, endDate);
@@ -157,7 +170,7 @@ public static class TunxReader
         var seen = new HashSet<int>();
         var pairings = new List<Pairing>();
         int unpaired = 0, board = 0, round = 1;
-        foreach (var (w, k, _) in recs)
+        foreach (var (w, k, r) in recs)
         {
             if (w < 1 || w > n) return (rounds, $"{round}. turda geçersiz oyuncu numarası ({w}).");
             if (!seen.Add(w)) return (rounds, $"{round}. turun sınırı belirlenemedi (oyuncu {w} iki kez geçiyor).");
@@ -167,7 +180,7 @@ public static class TunxReader
             {
                 if (k < 1 || k > n) return (rounds, $"{round}. turda geçersiz oyuncu numarası ({k}).");
                 if (!seen.Add(k)) return (rounds, $"{round}. turun sınırı belirlenemedi (oyuncu {k} iki kez geçiyor).");
-                pairings.Add(new Pairing(++board, players[w - 1], players[k - 1], Round: round, System: TournamentSystem.Swiss));
+                pairings.Add(new Pairing(++board, players[w - 1], players[k - 1], ResultText(r), Round: round, System: TournamentSystem.Swiss));
             }
             if (seen.Count == n)
             {
@@ -177,6 +190,22 @@ public static class TunxReader
         }
         return seen.Count == 0 ? (rounds, null) : (rounds, $"{round}. tur yarım kaydedilmiş ({seen.Count}/{n} oyuncu).");
     }
+
+    /// <summary>
+    /// Sonuç kodu → chess-results biçimi ("1 - 0"). Kodlar gerçek dosyalarda chess-results'a karşı doğrulandı:
+    /// 1 beyaz kazandı, 2 berabere, 3 siyah kazandı, 4/5 hükmen (+/-), 6 iki taraf hükmen. 0 = henüz oynanmadı; tanınmayan kod boş kalır
+    /// (sonuç listesinde uydurma sonuç basılmaz).
+    /// </summary>
+    internal static string? ResultText(ushort code) => code switch
+    {
+        1 => "1 - 0",
+        2 => "½ - ½",
+        3 => "0 - 1",
+        4 => "+ - -",
+        5 => "- - +",
+        6 => "- - -",   // iki taraf da hükmen yenik (gerçek dosyada doğrulandı)
+        _ => null
+    };
 
     private static int Find(byte[] b, byte[] marker, int from) => b.AsSpan(from).IndexOf(marker) is var i and >= 0 ? i + from : -1;
     private static void Need(byte[] b, int end) { if (end > b.Length) throw new ParseException("Swiss-Manager dosyası eksik (beklenenden kısa)."); }

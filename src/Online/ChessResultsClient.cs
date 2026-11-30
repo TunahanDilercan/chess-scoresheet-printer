@@ -40,12 +40,21 @@ public sealed class ChessResultsClient : IDisposable
         {
             return await _http.GetStringAsync(url, ct).ConfigureAwait(false);
         }
-        catch (HttpRequestException)
+        // Yalnız geçici hatalar bir kez yeniden denenir (bağlantı kopması, 5xx, 408, 429). 404 gibi kalıcı yanıtlar
+        // beklemeden bildirilir: yeniden istemek yalnız 1,5 sn kaybettirir.
+        catch (HttpRequestException ex) when (IsTransient(ex))
         {
             await Task.Delay(1500, ct).ConfigureAwait(false);
             return await _http.GetStringAsync(url, ct).ConfigureAwait(false);
         }
     }
+
+    internal static bool IsTransient(HttpRequestException ex) => ex.StatusCode switch
+    {
+        null => true,   // bağlantı/DNS/zaman aşımı
+        HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests => true,
+        var code => (int)code >= 500
+    };
 
     /// <summary>
     /// chess-results turnuva arama formu (ASP.NET postback): önce sayfayı alıp gizli alanları

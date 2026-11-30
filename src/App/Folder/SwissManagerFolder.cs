@@ -45,6 +45,9 @@ public sealed class SwissManagerFolder : IDisposable
     /// <summary>Silinmiş görünen dosya için ikinci bakıştan önceki bekleme (kaydederken sil + yeniden oluştur).</summary>
     internal static TimeSpan DeleteGrace = TimeSpan.FromMilliseconds(600);
 
+    /// <summary>Taramada aynı anda okunan en çok dosya.</summary>
+    internal const int MaxParallelReads = 4;
+
     /// <summary>Toplam dosya okuma sayısı (bildirimlerin birleştirildiğini sınamak için).</summary>
     public int Reads => Volatile.Read(ref _reads);
     private int _reads;
@@ -117,7 +120,14 @@ public sealed class SwissManagerFolder : IDisposable
             foreach (var f in files)
                 _entries[f] = (_entries.GetValueOrDefault(f) ?? new TunxEntry(f, null, null, false, null)) with { Pending = true };
         }
-        await Task.WhenAll(files.Select(f => Task.Run(() => ReadAndStore(f)))).ConfigureAwait(false);
+        // En çok 4 dosya aynı anda (ağ klasöründe/USB'de onlarca dosyayı birden açmak diski ve ağı boğar).
+        using var gate = new SemaphoreSlim(MaxParallelReads);
+        await Task.WhenAll(files.Select(async f =>
+        {
+            await gate.WaitAsync().ConfigureAwait(false);
+            try { await ReadAndStore(f).ConfigureAwait(false); }
+            finally { gate.Release(); }
+        })).ConfigureAwait(false);
         Raise(new FolderChange(Dir, Rescanned: true));
     }
 

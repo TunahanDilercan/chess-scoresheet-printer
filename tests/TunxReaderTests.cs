@@ -110,6 +110,40 @@ public class TunxReaderTests
         Assert.Equal(2, NotasyonOtomasyonu.Core.TournamentDates.Parse(f.DateRange).Count);   // iki gün de seçilebilir
     }
 
+    [Theory]
+    [InlineData(1, "1 - 0")]
+    [InlineData(2, "½ - ½")]
+    [InlineData(3, "0 - 1")]
+    [InlineData(4, "+ - -")]
+    [InlineData(5, "- - +")]
+    [InlineData(6, "- - -")]
+    [InlineData(0, null)]     // henüz oynanmadı
+    [InlineData(7, null)]     // tanınmayan kod: uydurma sonuç yok
+    public void ResultCodes_MatchChessResults(int code, string? expected)
+    {
+        var recs = new (ushort, ushort, ushort)[] { (4, 1, (ushort)code), (2, 5, 1), (6, 3, 2) };
+        Assert.Equal(expected, TunxReader.Parse(Build(6, recs)).ToTournament(1).Pairings[0].Result);
+    }
+
+    [Fact]
+    public void MissingFooter_IsAHalfSave_NotACleanFile()
+    {
+        var full = Build(6, Sample);
+        int footer = full.AsSpan().IndexOf(new byte[] { 0xD3, 0xFF, 0x89, 0x44 });
+        Assert.Contains("yarım", Assert.Throws<ParseException>(() => TunxReader.Parse(full[..(footer + 3)])).Message);
+        Assert.Contains("yarım", Assert.Throws<ParseException>(() => TunxReader.Parse(full[..footer])).Message);   // son kayıtla bitiyor
+        Assert.Throws<ParseException>(() => TunxReader.Parse(Build(6, Sample, trailer: false)));
+    }
+
+    [Fact]
+    public void OversizedFile_IsRejectedBeforeReading()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"csp-big-{Guid.NewGuid():N}.TUNX");
+        using (var fs = new FileStream(path, FileMode.CreateNew)) fs.SetLength(TunxReader.MaxFileBytes + 1);
+        try { Assert.Contains("çok büyük", Assert.Throws<ParseException>(() => TunxReader.Read(path)).Message); }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void Bye_IsFFFF_UnpairedFFFE_IsNotABoard()
     {
@@ -213,7 +247,7 @@ public class TunxReaderTests
         if (string.IsNullOrWhiteSpace(spec)) return;
         using var online = new ChessResultsService();
         var report = new List<string>();
-        int mismatches = 0;
+        int mismatches = 0, results = 0;
         foreach (var item in spec.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = item.Split('|');
@@ -236,6 +270,11 @@ public class TunxReaderTests
                         : !SamePlayer(m.White, w.White) ? $"beyaz: dosya {m.White.StartNo} {Key(m.White.Name)} / site {w.White.StartNo} {Key(w.White.Name)}"
                         : !w.IsBye && (m.Black is null || !SamePlayer(m.Black, w.Black!)) ? $"siyah: dosya {m.Black?.StartNo} {Key(m.Black?.Name)} / site {w.Black!.StartNo} {Key(w.Black!.Name)}"
                         : null;
+                    if (why is null && m is not null && !w.IsBye && Res(w.Result) is { Length: > 0 } wr)
+                    {
+                        results++;
+                        if (Res(m.Result) != wr) why = $"sonuç: dosya '{m.Result}' / site '{w.Result}'";
+                    }
                     if (why is not null) { mismatches++; report.Add($"  ✗ masa {w.BoardText}{(w.IsBye ? " (BAY)" : "")}: {why}"); }
                 }
             }
@@ -244,6 +283,7 @@ public class TunxReaderTests
             report.Add($"özet ve son yazma zamanı aynı: {same}");
             if (!same) mismatches++;
         }
+        report.Add($"karşılaştırılan sonuç: {results}");
         report.Add($"uyuşmazlık: {mismatches}");
         File.WriteAllLines(Path.Combine(Path.GetTempPath(), "csp-tunx-karsilastirma.txt"), report);
         Assert.Equal(0, mismatches);
@@ -252,6 +292,9 @@ public class TunxReaderTests
     /// <summary>Aynı oyuncu: sıra no ve ad (büyük/küçük harf, Türkçe harf, virgül ve ad/soyad sırası farkı gözetilmeden).</summary>
     private static bool SamePlayer(NotasyonOtomasyonu.Core.Player a, NotasyonOtomasyonu.Core.Player b)
         => a.StartNo == b.StartNo && Key(a.Name) == Key(b.Name);
+
+    /// <summary>Sonuç karşılaştırması için: boşluksuz, "½" ve "1/2" aynı.</summary>
+    private static string Res(string? r) => (r ?? "").Replace(" ", "").Replace("1/2", "½");
 
     private static string Key(string? name)
     {
