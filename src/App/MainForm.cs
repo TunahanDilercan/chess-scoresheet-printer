@@ -445,8 +445,35 @@ public partial class MainForm : Form
         if (sender == rbFolder && rbFolder.Checked) PromptFolderIfNone();   // klasör hiç seçilmediyse hemen sor
     }
 
+    private int _eventSeq;
+
+    /// <summary>Her kaynağın kendi turnuva adı ve tarihi (kaynaklar arasında geçip dönünce geri gelir).</summary>
+    private readonly Dictionary<string, (string Name, string? Date, string? Range)> _sourceMeta = new();
+    private string? _activeSource;
+
+    private string SourceKey() => rbFolder?.Checked == true ? "Klasör" : rbFile.Checked ? "Dosya" : "Online";
+
+    /// <summary>
+    /// Kaynak değişti: çıkılan kaynağın adı/tarihi saklanır, dönülen kaynağınki geri yüklenir (elle düzenlenmişse dokunulmaz).
+    /// Böylece JSON → Swiss-Manager → JSON dönüşünde JSON'un başlığı, tarihi ve eşleşmeleri birlikte gelir.
+    /// </summary>
+    private void SwapSourceMeta()
+    {
+        var now = SourceKey();
+        if (_activeSource == now) return;
+        var tc = _config.Tournament;
+        if (_activeSource is not null) _sourceMeta[_activeSource] = (tc.Name, tc.Date, tc.DateRange);
+        if (_activeSource is not null && !tc.ManualOverride && _sourceMeta.TryGetValue(now, out var m))
+        {
+            tc.Name = m.Name; tc.Date = m.Date; tc.DateRange = m.Range;
+            UpdateInfoLabel();
+        }
+        _activeSource = now;
+    }
+
     private void UpdateSourceVisibility()
     {
+        SwapSourceMeta();
         grpOnline.Visible = rbOnline.Checked;
         grpFile.Visible = rbFile.Checked;
         grpFolder.Visible = rbFolder.Checked;
@@ -551,11 +578,17 @@ public partial class MainForm : Form
         int currentRound;
         bool detailsHidden;
         IReadOnlyList<CategoryRef> cats;
+        int seq = ++_eventSeq;
+        // Yanıt geldiğinde kaynak hâlâ çevrimiçi değilse ya da arada başka turnuva istendiyse sonuç uygulanmaz
+        // (dosya/klasör açıkken geç gelen chess-results yanıtı onun tablosunu, adını ve tarihini değiştirmesin).
+        bool Stale() => seq != _eventSeq || !rbOnline.Checked;
         SetBusy(true);
         SetStatus("Turnuva bilgisi çekiliyor…", ok: true);
         try
         {
-            var info = await _online.GetEventAsync(tnr); _ranked[tnr] = info.RankedRound;
+            var info = await _online.GetEventAsync(tnr);
+            if (Stale()) return;
+            _ranked[tnr] = info.RankedRound;
             bool isNewEvent = _config.Online.SelectedTnr != tnr;
             if (isNewEvent) _rrRound = null;
             _eventTnr = tnr;
@@ -569,6 +602,7 @@ public partial class MainForm : Form
             BuildCategoryButtons(info.Categories, preferCat);
             // Seçili kategorinin GERÇEK turlarına göre tur butonları (kategoriye göre değişebilir).
             currentRound = await UpdateRoundsForCategoryAsync(SelectedCategory()?.Tnr ?? tnr);
+            if (Stale()) return;
 
             // Farklı turnuva seçildiyse elle override sıfırlanır → çekilen veri kullanılır.
             if (isNewEvent) _config.Tournament.ManualOverride = false;
