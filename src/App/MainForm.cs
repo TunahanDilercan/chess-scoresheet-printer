@@ -1244,6 +1244,12 @@ public partial class MainForm : Form
         bool anyProvince = dgvPairings.Rows.Cast<DataGridViewRow>()
             .Any(r => !string.IsNullOrEmpty(r.Cells["colWIl"].Value as string) || !string.IsNullOrEmpty(r.Cells["colBIl"].Value as string));
         dgvPairings.Columns["colWIl"]!.Visible = dgvPairings.Columns["colBIl"]!.Visible = anyProvince;
+        if (_gridTournament?.Pairings.GroupBy(p => p.BoardText).Where(g => g.Count() > 1).Select(g => g.Key).ToList() is { Count: > 0 } dups)
+        {
+            var msg = $"Uyarı: aynı turda masa {string.Join(", ", dups)} birden çok satırda. Yalnız işaretli satırlar basılır; kaynağı denetleyin.";
+            SetStatus(msg, ok: false);
+            LogOnce(msg);
+        }
         dgvPairings.ResumeLayout();
         dgvPairings.ClearSelection();
         _restoringGrid = false;
@@ -1278,6 +1284,15 @@ public partial class MainForm : Form
     private bool IsChecked((int Cat, int Round) key, Pairing p)
         => _unchecked.TryGetValue(key, out var off) ? !off.Contains(p.Board) : DefaultChecked(p);
 
+    /// <summary>Listede işaretli eşleşmeler (satırın kendisi; aynı masa numarası iki satırda olsa da karışmaz).</summary>
+    private HashSet<Pairing> SelectedRows()
+    {
+        var set = new HashSet<Pairing>(ReferenceEqualityComparer.Instance);
+        foreach (DataGridViewRow r in dgvPairings.Rows)
+            if (r.Cells[0].Value is true && r.Tag is Pairing p) set.Add(p);
+        return set;
+    }
+
     private HashSet<int> SelectedBoards()
     {
         var set = new HashSet<int>();
@@ -1289,7 +1304,7 @@ public partial class MainForm : Form
     private void UpdateSelectionSummary()
     {
         int total = dgvPairings.Rows.Count;
-        int n = SelectedBoards().Count;
+        int n = SelectedRows().Count;   // satır sayısı (tekrarlanan masa numarası da sayılır)
         // Seçimi bu kategori/tur için sakla (başka kategoriye geçip dönünce ve toplu baskıda kullanılır).
         if (!_restoringGrid && _gridKey is { } key && total > 0)
         {
@@ -1475,8 +1490,13 @@ public partial class MainForm : Form
         var validation = Validation.Validate(t);
         if (!validation.IsValid) throw new UserMessageException(string.Join("\n", validation.Errors));
 
-        var boards = SelectedBoards();
-        t = t with { Pairings = t.Pairings.Where(p => boards.Contains(p.Board)).ToList() };
+        // İşaretli SATIRLAR basılır (masa numarasına göre değil): aynı turda tekrarlanan masa numarasında işaretsiz satır basılmaz.
+        var rows = SelectedRows();
+        t = t with { Pairings = t.Pairings.Where(rows.Contains).ToList() };
+        var dup = t.Pairings.GroupBy(p => p.BoardText).FirstOrDefault(g => g.Count() > 1);
+        if (dup is not null)
+            throw new UserMessageException($"Masa {dup.Key} listede birden çok satırda işaretli; kâğıtlarda aynı masa numarası iki kez çıkardı. " +
+                                           "Eşleştirme kaynağını denetleyin ya da fazla satırın işaretini kaldırın.");
 
         if (t.Pairings.Count == 0)
             throw new UserMessageException("Basılacak masa işaretlenmedi. Sağdaki listeden masaları işaretleyin.");

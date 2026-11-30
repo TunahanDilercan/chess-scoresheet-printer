@@ -91,6 +91,19 @@ public sealed class SwissManagerFolder : IDisposable
 
     public TunxEntry? Get(string path) { lock (_gate) return _entries.GetValueOrDefault(path); }
 
+    private readonly Dictionary<string, string> _renames = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Dosyanın ad değişiklikleri izlenerek bugünkü yolu (art arda değişiklikler dahil); bilinmiyorsa null.</summary>
+    public string? RenamedTo(string oldPath)
+    {
+        lock (_gate)
+        {
+            string? cur = null;
+            for (int i = 0; i < 16 && _renames.TryGetValue(cur ?? oldPath, out var next); i++) cur = next;
+            return cur is not null && _entries.ContainsKey(cur) ? cur : null;
+        }
+    }
+
     private static bool IsTunx(string path)
         => string.Equals(Path.GetExtension(path), ".tunx", StringComparison.OrdinalIgnoreCase)
            && !Path.GetFileName(path).StartsWith("~", StringComparison.Ordinal);
@@ -174,6 +187,7 @@ public sealed class SwissManagerFolder : IDisposable
         TunxEntry? moved = null;
         lock (_gate)
         {
+            _renames[oldPath] = newPath;   // olay arayüze gecikmeli ulaşsa da seçim yeni ada taşınabilsin
             if (_entries.Remove(oldPath, out var e)) moved = e with { Path = newPath };
             _stamps.Remove(oldPath);
             if (_timers.Remove(oldPath, out var t)) t.Cancel();

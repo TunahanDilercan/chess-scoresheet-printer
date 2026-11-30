@@ -221,6 +221,9 @@ public partial class MainForm
         if (change.OldPath is not null)
         {
             if (string.Equals(_folderSel, change.OldPath, StringComparison.OrdinalIgnoreCase)) _folderSel = change.Path;   // ad değişti: seçim korunur
+            else if (_folderSel is null && _folderSelRemoved && _folder.RenamedTo(change.OldPath) is { } back
+                     && string.Equals(_config.Online.SwissManagerFile, Path.GetFileName(change.OldPath), StringComparison.OrdinalIgnoreCase))
+            { _folderSel = back; _folderSelRemoved = false; }   // önceki yeniden kurulum seçimi bırakmıştı: aynı dosya, yeni ad
             RebuildFolderCategories();
             return;
         }
@@ -236,13 +239,20 @@ public partial class MainForm
         _flowFolderCats.Controls.Clear();
         // Gezgin'deki gibi sayı duyarlı sıra: 8 Yaş, 10 Yaş, 12 Yaş, Açık
         var entries = (_folder?.Entries ?? Array.Empty<TunxEntry>()).OrderBy(e => FolderTitle(e), NaturalOrder.Instance).ToList();
+        if (_folderSel is not null && !entries.Any(e => string.Equals(e.Path, _folderSel, StringComparison.OrdinalIgnoreCase)))
+        {
+            // Seçili dosya listede yok: adı değiştiyse seçim yeni ada geçer; değilse (silindi/taşındı) başka kategoriye
+            // KENDİLİĞİNDEN geçilmez (olaylar arayüze gecikmeli ulaşabilir: yanlış kategori basılmasın).
+            if (_folder?.RenamedTo(_folderSel) is { } renamed) _folderSel = renamed;
+            else { _folderSel = null; _folderSelRemoved = true; }
+        }
         var prefer = _folderSel
             ?? (_folderSelRemoved ? null
                 : entries.FirstOrDefault(e => string.Equals(e.FileName, _config.Online.SwissManagerFile, StringComparison.OrdinalIgnoreCase))?.Path
                   ?? entries.FirstOrDefault()?.Path);
         foreach (var e in entries)
         {
-            var rb = MakeToggle(FolderButtonText(e, entries), e.Path);
+            var rb = FolderToggle(FolderButtonText(e, entries), e.Path);
             rb.CheckedChanged += folderCategory_CheckedChanged;
             if (string.Equals(e.Path, prefer, StringComparison.OrdinalIgnoreCase)) rb.Checked = true;
             _flowFolderCats.Controls.Add(rb);
@@ -298,6 +308,25 @@ public partial class MainForm
         var text = FolderButtonText(e, entries);
         if (rb.Text != text) { rb.Text = text; RelayoutLeft(); }
         return true;
+    }
+
+    /// <summary>
+    /// Klasör kategori/tur düğmesi: Windows radyo düğmesinin "odak alınca kendini seç" davranışı kapalı. Düğmeler
+    /// yeniden kurulurken (dosya kaydı, ad değişikliği) odak kayınca seçim başka kategoriye geçiyordu. Seçim yalnız
+    /// tıklama, Boşluk/Enter ya da program tarafından değişir; diğer düğmelerin işareti burada kaldırılır.
+    /// </summary>
+    private static RadioButton FolderToggle(string text, object tag)
+    {
+        var rb = MakeToggle(text, tag);
+        rb.AutoCheck = false;
+        rb.Click += (_, _) => rb.Checked = true;
+        rb.CheckedChanged += (_, _) =>
+        {
+            if (!rb.Checked || rb.Parent is null) return;
+            foreach (var other in rb.Parent.Controls.OfType<RadioButton>())
+                if (!ReferenceEquals(other, rb) && other.Checked) other.Checked = false;
+        };
+        return rb;
     }
 
     private void folderCategory_CheckedChanged(object? sender, EventArgs e)
@@ -356,7 +385,7 @@ public partial class MainForm
         _flowFolderRounds.Controls.Clear();
         for (int r = 1; r <= last; r++)
         {
-            var rb = MakeToggle(r.ToString(), r);
+            var rb = FolderToggle(r.ToString(), r);
             rb.CheckedChanged += folderRound_CheckedChanged;
             if (r == _folderRound) rb.Checked = true;
             _flowFolderRounds.Controls.Add(rb);
