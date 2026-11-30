@@ -69,7 +69,7 @@ public static class PrinterWarmup
     }
 
     /// <summary>"Yazıcıya bağlanılıyor…": bağlantı bitince kendiliğinden kapanır; Vazgeç ile baskı yapılmaz.</summary>
-    private sealed class PrinterWaitDialog : Form
+    private sealed class PrinterWaitDialog : AppForm
     {
         private readonly Task<bool> _task;
         private readonly System.Windows.Forms.Timer _timer = new() { Interval = 100 };

@@ -11,7 +11,7 @@ namespace NotasyonOtomasyonu.AppTests;
 /// Yavaş ağ yazıcısı (ölçüldü: WSD portundaki Brother'a ilk dokunuş 46 sn): bağlantı arka planda kurulur; baskı
 /// hazırlığı beklemek zorundaysa pencere donmaz, iptal edilebilir bekleme penceresi açılır.
 /// </summary>
-[Collection("PrintRouter")]
+[Collection("PrinterWarmupSerial")]
 public sealed class PrinterWarmupTests : IDisposable
 {
     private readonly Func<string, bool> _realTouch = PrinterWarmup.Touch;
@@ -188,3 +188,10 @@ public sealed class PrinterWarmupTests : IDisposable
         if (err is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(err).Throw();
     }
 }
+
+/// <summary>
+/// Yavaş yazıcı taklidi paylaşılan statik alanı değiştirir: başka testler (ana pencere açılışı yazıcıya bağlanır)
+/// aynı anda çalışırsa birbirini etkiler. Bu testler tek başına çalışır.
+/// </summary>
+[CollectionDefinition("PrinterWarmupSerial", DisableParallelization = true)]
+public sealed class PrinterWarmupSerial { }

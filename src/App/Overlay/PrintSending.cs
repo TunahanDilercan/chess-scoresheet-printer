@@ -61,7 +61,7 @@ public static class PrintSending
     }
 
     /// <summary>"Yazıcıya gönderiliyor: 37/120 sayfa" + Durdur. Gönderim bitince kendiliğinden kapanır.</summary>
-    private sealed class SendingDialog : Form
+    private sealed class SendingDialog : AppForm
     {
         private readonly System.Windows.Forms.Timer _timer = new() { Interval = 150 };
 

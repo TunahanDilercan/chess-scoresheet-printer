@@ -109,8 +109,16 @@ internal sealed class PagePreviewDialog : AppForm
         return new Size(Math.Max(1, (int)(_pagePt.Width * s)), Math.Max(1, (int)(_pagePt.Height * s)));
     }
 
-    private async void RenderVisible()
+    private readonly HashSet<int> _rendering = new();
+
+    /// <summary>
+    /// Görünen sayfayı (sonra bir sonrakini) arka planda çizer. Sonuç pencerenin kendi iş parçacığına AÇIKÇA aktarılır
+    /// (BeginInvoke): "await" devamı o anki eşitleme bağlamına kalırsa bazı durumlarda iş parçacığı havuzunda çalışıyor,
+    /// sayfa önbelleği iki iş parçacığından aynı anda değişiyordu.
+    /// </summary>
+    private void RenderVisible()
     {
+        if (_closed || !IsHandleCreated) return;
         var size = FitSize();
         if (size != _renderedFor)
         {
@@ -123,15 +131,26 @@ internal sealed class PagePreviewDialog : AppForm
         int gen = _generation;
         foreach (var p in new[] { _page, _page + 1 })   // görünen sayfa, sonra bir sonraki (hızlı gezinme)
         {
-            if (p >= _pageCount || _pages.ContainsKey(p)) continue;
-            Bitmap bmp;
-            try { bmp = await Task.Run(() => Render(p, size)); }
-            catch (Exception ex) { _canvas.Error = "Sayfa çizilemedi: " + ex.Message; _canvas.Invalidate(); return; }
-            if (_closed || gen != _generation || _pages.ContainsKey(p)) { bmp.Dispose(); return; }
-            _pages[p] = bmp;
-            Evict();
-            if (p == _page) _canvas.Invalidate();
+            if (p >= _pageCount || _pages.ContainsKey(p) || !_rendering.Add(p)) continue;
+            Task.Run(() => Render(p, size)).ContinueWith(t =>
+            {
+                try { BeginInvoke(new Action(() => OnRendered(p, gen, t))); }
+                catch (InvalidOperationException) { if (t.Status == TaskStatus.RanToCompletion) t.Result.Dispose(); }   // pencere kapandı
+            }, TaskScheduler.Default);
+            return;   // sayfalar sırayla: biri bitince sıradaki başlar
         }
+    }
+
+    private void OnRendered(int p, int gen, Task<Bitmap> t)
+    {
+        _rendering.Remove(p);
+        if (t.IsFaulted) { _canvas.Error = "Sayfa çizilemedi: " + t.Exception!.GetBaseException().Message; _canvas.Invalidate(); return; }
+        var bmp = t.Result;
+        if (_closed || gen != _generation || _pages.ContainsKey(p)) { bmp.Dispose(); if (!_closed) RenderVisible(); return; }
+        _pages[p] = bmp;
+        Evict();
+        if (p == _page) _canvas.Invalidate();
+        RenderVisible();   // sıradaki (bir sonraki sayfa)
     }
 
     /// <summary>Önbellekte en çok bu kadar sayfa (gezilen her sayfa saklanırsa 40 sayfalık çıktıda yüzlerce MB birikir).</summary>

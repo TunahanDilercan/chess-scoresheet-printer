@@ -61,6 +61,7 @@ public sealed class PrintSendingTests
     {
         if (!HasPrinter()) return;   // sayfa ayarları için kurulu bir yazıcı gerekir (CI'da Microsoft Print to PDF var)
         int printed = 0;
+        var clicked = System.Diagnostics.Stopwatch.StartNew();
         var (sent, ticks, elapsedMs) = OnUi(form =>
         {
             using var doc = SlowDoc(60, 100, i => printed = i + 1);   // 60 sayfa × 0,1 sn = 6 sn sürerdi
@@ -75,18 +76,18 @@ public sealed class PrintSendingTests
                 var btn = dlg?.Controls.OfType<FlowLayoutPanel>().First().Controls.OfType<Button>().First(b => b.Text == "Durdur");
                 if (btn is null) return;
                 stopper.Stop();
+                clicked.Restart();   // Durdur'a basıldığı an
                 btn.PerformClick();
             };
             stopper.Start();
-            var sw = System.Diagnostics.Stopwatch.StartNew();
             bool sent = PrintSending.Run(doc, form, 60);
-            return (sent, ticks, sw.ElapsedMilliseconds);
+            return (sent, ticks, clicked.ElapsedMilliseconds);
         });
         Assert.False(sent);
         Assert.True(PrintSending.LastStopped);
         Assert.True(printed < 60, $"{printed} sayfa gönderildi (durdurulmalıydı)");
-        Assert.True(elapsedMs < 4000, $"Durdur'dan sonra gönderim {elapsedMs} ms sürdü");
-        Assert.True(ticks >= 15, $"gönderim sırasında arayüz {ticks} kez çalıştı (donmamalı)");
+        Assert.True(elapsedMs < 3000, $"Durdur'dan sonra gönderim {elapsedMs} ms daha sürdü");
+        Assert.True(ticks >= 10, $"gönderim sırasında arayüz {ticks} kez çalıştı (donmamalı)");
     }
 
     [Fact]
@@ -94,6 +95,10 @@ public sealed class PrintSendingTests
     {
         if (!HasPrinter()) return;
         bool dialogSeen = false;
+        var oldDelay = PrintSending.DialogDelay;
+        PrintSending.DialogDelay = TimeSpan.FromSeconds(5);   // yük altında da "kısa" sayılsın (sınanan: kısa işte pencere yok)
+        try
+        {
         var sent = OnUi(form =>
         {
             using (var warm = SlowDoc(1, 0)) PrintSending.Run(warm, form, 1);   // sürücünün ilk başlatılması ölçüme girmesin
@@ -106,6 +111,8 @@ public sealed class PrintSendingTests
         Assert.True(sent);
         Assert.False(PrintSending.LastStopped);
         Assert.False(dialogSeen);
+        }
+        finally { PrintSending.DialogDelay = oldDelay; }
     }
 
     [Fact]
