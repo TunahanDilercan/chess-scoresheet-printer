@@ -1509,7 +1509,8 @@ public partial class MainForm : Form
     {
         if (!_config.Overlay.IsConfigured)
             throw new UserMessageException("Önce Ayarlar'dan hazır kağıt şablonu tasarlayın.");
-        var path = Path.Combine(_outputDir, BuildFileName(t, suffix + "_overlay"));
+        // Kategori adı dosya adında; aynı ad varsa üzerine yazılmaz ("… (2).pdf").
+        var path = Overlay.SafeOutput.UniquePath(Path.Combine(_outputDir, BuildFileName(t, suffix + "_overlay")));
         Overlay.OverlayPdfRenderer.Render(p => _config.TemplateFor(p.System), WithProvinces(t), path, _config.Layout.PageSize);
         return path;
     }
@@ -1580,11 +1581,17 @@ public partial class MainForm : Form
         catch (Exception ex) { MessageBox.Show("Açılamadı: " + ex.Message, "Hata", MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
 
+    /// <summary>
+    /// Varsayılan PDF adı: turnuva, kategori ve tur ("isparta_kupasi_8_yas_tur3_notasyon.pdf"); birden çok kategori
+    /// birlikte basılıyorsa ilk üç kategori. Aynı turda farklı kategorilerin PDF'leri birbirini ezmez.
+    /// </summary>
     private static string BuildFileName(Tournament t, string suffix = "")
     {
         var slug = Slugify(t.Name);
         if (slug.Length == 0) slug = "turnuva";
-        return $"{slug}_tur{t.RoundNo}_notasyon{suffix}.pdf";
+        var cats = t.Pairings.Select(p => p.Category).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct().ToList();
+        var cat = cats.Count == 0 ? "" : "_" + string.Join("_", cats.Take(3).Select(c => Slugify(c!))) + (cats.Count > 3 ? "_vd" : "");
+        return $"{slug}{cat}_tur{t.RoundNo}_notasyon{suffix}.pdf";
     }
 
     private static string Slugify(string s)

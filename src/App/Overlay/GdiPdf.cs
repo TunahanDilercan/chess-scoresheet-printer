@@ -63,9 +63,8 @@ public static class GdiPdf
         }
         ct.ThrowIfCancellationRequested();
 
-        // Önce geçici dosyaya: iptal ya da hata olursa yarım PDF kalmaz, açık eski dosya bozulmaz.
-        var tmp = path + ".tmp";
-        Document.Create(doc =>
+        // Aynı klasörde benzersiz geçici dosyaya; yerine koymadan hemen önce iptal denetlenir (SafeOutput).
+        SafeOutput.Write(path, tmp => Document.Create(doc =>
         {
             foreach (var key in pageKeys)
             {
@@ -77,8 +76,6 @@ public static class GdiPdf
                     page.Content().Image(img).FitArea().UseOriginalImage();
                 });
             }
-        }).GeneratePdf(tmp);
-        try { File.Move(tmp, path, overwrite: true); }
-        catch { try { File.Delete(tmp); } catch { } throw; }
+        }).GeneratePdf(tmp), ct);
     }
 }

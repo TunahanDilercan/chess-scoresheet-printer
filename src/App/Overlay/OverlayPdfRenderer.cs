@@ -38,7 +38,7 @@ public static class OverlayPdfRenderer
             return img;
         }
 
-        Document.Create(doc =>
+        SafeOutput.Write(outputPath, tmp => Document.Create(doc =>
         {
             foreach (var pg in pages)
             {
@@ -89,6 +89,6 @@ public static class OverlayPdfRenderer
                     });
                 });
             }
-        }).GeneratePdf(outputPath);
+        }).GeneratePdf(tmp));
     }
 }
