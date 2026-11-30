@@ -129,7 +129,22 @@ internal sealed class PagePreviewDialog : AppForm
             catch (Exception ex) { _canvas.Error = "Sayfa çizilemedi: " + ex.Message; _canvas.Invalidate(); return; }
             if (_closed || gen != _generation || _pages.ContainsKey(p)) { bmp.Dispose(); return; }
             _pages[p] = bmp;
+            Evict();
             if (p == _page) _canvas.Invalidate();
+        }
+    }
+
+    /// <summary>Önbellekte en çok bu kadar sayfa (gezilen her sayfa saklanırsa 40 sayfalık çıktıda yüzlerce MB birikir).</summary>
+    internal const int MaxCachedPages = 6;
+
+    /// <summary>Sınır aşılınca görünen sayfaya en uzak sayfalar atılır (görünen ve sonraki sayfa kalır).</summary>
+    private void Evict()
+    {
+        while (_pages.Count > MaxCachedPages)
+        {
+            var far = _pages.Keys.Where(k => k != _page && k != _page + 1).OrderByDescending(k => Math.Abs(k - _page)).First();
+            _pages[far].Dispose();
+            _pages.Remove(far);
         }
     }
 

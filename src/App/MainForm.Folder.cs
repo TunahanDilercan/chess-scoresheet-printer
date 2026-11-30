@@ -60,7 +60,7 @@ public partial class MainForm
         Icons.Set(_btnFolderDir, Ico.Folder);
         _btnFolderDir.Click += (_, _) => ChooseFolder();
         // Ana turnuva: klasörün adı (değiştirilebilir) — chess-results'taki turnuva satırı gibi.
-        _lblFolderTitle = new Label { AutoSize = true, Text = "", Location = new Point(12, 58), Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), ForeColor = ThGreenDark, AccessibleName = "Ana turnuva" };
+        _lblFolderTitle = new Label { AutoSize = false, AutoEllipsis = true, Text = "", Location = new Point(12, 58), Size = new Size(280, 22), Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), ForeColor = ThGreenDark, AccessibleName = "Ana turnuva" };
         _lnkFolderRename = new LinkLabel { AutoSize = true, Text = "adı değiştir", Location = new Point(300, 61), LinkBehavior = LinkBehavior.HoverUnderline, LinkColor = ThGreenDark, ActiveLinkColor = ThGreenDark, Visible = false };
         _lnkFolderRename.LinkClicked += (_, _) => RenameFolderTitle();
         _lblFolderCats = new Label { AutoSize = true, Text = "2) Kategori:", Location = new Point(12, 94), Font = new Font("Segoe UI", 9.75F, FontStyle.Bold) };
@@ -129,8 +129,9 @@ public partial class MainForm
     {
         bool has = _folder is not null;
         _lblFolderTitle.Text = has ? FolderMainTitle(_folder!.Dir) : "";
+        _folderTitleTip.SetToolTip(_lblFolderTitle, _lblFolderTitle.Text);   // kısaltılmışsa tam ad
         _lnkFolderRename.Visible = has;
-        _lnkFolderRename.Left = _lblFolderTitle.Right + UiScale.Px(8);
+        PlaceFolderTitle();
         _btnFolderDir.Text = has ? "Klasör değiştir" : "Klasör seç…";
         if (has && rbFolder.Checked && !_config.Tournament.ManualOverride)   // başka kaynak açıkken onun turnuva adı korunur
         {
@@ -444,8 +445,7 @@ public partial class MainForm
     private void LayoutFolderGroup()
     {
         if (grpFolder is null || !grpFolder.Visible) return;
-        _lnkFolderRename.Left = _lblFolderTitle.Right + UiScale.Px(8);
-        _lnkFolderRename.Top = _lblFolderTitle.Top + UiScale.Px(3);
+        PlaceFolderTitle();
         FitFlow(_flowFolderCats);
         _flowFolderRounds.Top = _flowFolderCats.Bottom + UiScale.Px(4);
         FitFlow(_flowFolderRounds);
@@ -462,6 +462,24 @@ public partial class MainForm
         [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         private static extern int StrCmpLogicalW(string a, string b);
         public int Compare(string? a, string? b) => StrCmpLogicalW(a ?? "", b ?? "");
+    }
+
+    private readonly ToolTip _folderTitleTip = new();
+
+    /// <summary>
+    /// Ana turnuva adı kalan genişliğe sığar (uzunsa "…" ile kısalır, tam ad ipucunda); "adı değiştir" bağlantısı her
+    /// zaman grubun içinde ve adın hemen sağında kalır.
+    /// </summary>
+    private void PlaceFolderTitle()
+    {
+        if (grpFolder is null) return;
+        int left = _lblFolderTitle.Left, gap = UiScale.Px(8), right = grpFolder.ClientSize.Width - UiScale.Px(10);
+        int link = _lnkFolderRename.PreferredWidth;
+        int want = TextRenderer.MeasureText(_lblFolderTitle.Text, _lblFolderTitle.Font).Width + UiScale.Px(4);
+        int room = Math.Max(UiScale.Px(60), right - left - gap - link);
+        _lblFolderTitle.Size = new Size(Math.Min(want, room), _lblFolderTitle.PreferredHeight);
+        _lnkFolderRename.Left = _lblFolderTitle.Right + gap;
+        _lnkFolderRename.Top = _lblFolderTitle.Top + UiScale.Px(3);
     }
 
     /// <summary>Etkin kaynağın tablosu.</summary>
