@@ -94,7 +94,7 @@ public sealed class SelectionRaceTests
     }
 
     [Fact]
-    public void BulkFetch_UsesThePinnedRound_EvenIfSelectionChanges()
+    public void BulkFetch_PinsRoundAndMetadata_AndRejectsReturningToOldSource()
     {
         Exception? error = null;
         var sta = new Thread(() => { try { CheckPinnedRound(); } catch (Exception ex) { error = ex; } }) { IsBackground = true };
@@ -129,9 +129,33 @@ public sealed class SelectionRaceTests
 
             r3.Checked = true;   // önceki kategori çekilirken kullanıcı turu 3 yaptı; işlem başında sabitlenen tur 2
             Assert.Equal(3, (int)typeof(MainForm).GetMethod("SelectedRound", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(app, null)!);
-            _ = (Task)typeof(MainForm).GetMethod("FetchCategoryAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(app, new object?[] { new CategoryRef(9001, "A", true), null, 2 })!;
+            var meta = Field<AppConfig>(app, "_config").Tournament;
+            meta.Name = "İlk test turnuvası";
+            meta.Date = "28.11.2026";
+            var source = Call(app, "CaptureOnlinePrintSource")!;
+            var pending = (Task<Tournament>)typeof(MainForm).GetMethod("FetchCategoryAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(app, new object?[] { new CategoryRef(9001, "A", true), null, 2, source })!;
             Assert.Contains("rd=2", handler.LastRequest!.ToString());
+            Assert.True((bool)Call(app, "ContinueOnlinePrint", source)!);
+
+            Field<RadioButton>(app, "rbFile").Checked = true;
+            Field<RadioButton>(app, "rbOnline").Checked = true;
+            meta.Name = "Yeni test turnuvası";
+            meta.Date = "29.11.2026";
+            handler.Complete(OnlineHtml);
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!pending.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(4))
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Assert.True(pending.IsCompleted, "Delayed print response did not finish");
+            var tournament = pending.GetAwaiter().GetResult();
+            Assert.Equal("İlk test turnuvası", tournament.Name);
+            Assert.Equal("28.11.2026", tournament.Date);
+            Assert.Equal(2, tournament.RoundNo);
+            Assert.False((bool)Call(app, "ContinueOnlinePrint", source)!);
         }
         finally { Environment.SetEnvironmentVariable("CSP_CONFIG_DIR", prior); }
     }

@@ -49,6 +49,9 @@ public record Player(
     string? Club = null,
     string? Province = null) // il (TSF kayıt listesinden; kağıttaki "İl / City" kutusu)
 {
+    public int? FideRating { get; init; }
+    public int? NationalRating { get; init; }
+
     /// <summary>"FM Ali Veli (12) 2300" gibi tek satır gösterim için yardımcı.</summary>
     public string DisplayLine()
     {

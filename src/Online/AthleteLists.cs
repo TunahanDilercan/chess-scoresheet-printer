@@ -35,8 +35,8 @@ public static class AthleteLists
                 var line3 = line3Province ? prov ?? "" : club ?? prov ?? "";
                 var display = DisplayName(p.Name);
                 var name = titleInName && !string.IsNullOrWhiteSpace(p.Title) ? $"{p.Title!.Trim()} {display}" : display;
-                int? elo = entry?.Elo is > 0 ? entry.Elo : p.Rating is > 0 ? p.Rating : null;
-                int? ukd = entry?.Ukd is > 0 ? entry.Ukd : null;
+                int? elo = entry?.Elo is > 0 ? entry.Elo : p.FideRating ?? (p.NationalRating is null && p.Rating is > 0 ? p.Rating : null);
+                int? ukd = entry?.Ukd is > 0 ? entry.Ukd : p.NationalRating;
                 result.Add(new Athlete(name, cat, line3, elo, ukd));
             }
         return result;

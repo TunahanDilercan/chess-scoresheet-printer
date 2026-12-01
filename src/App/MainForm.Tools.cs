@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using NotasyonOtomasyonu.App.Badges;
 using NotasyonOtomasyonu.App.Cards;
 using NotasyonOtomasyonu.App.Registration;
@@ -17,13 +19,13 @@ public partial class MainForm
 
     private void InitToolButtons()
     {
-        _btnReport = HeaderButton("Yönerge / Tutanak", "Turnuva yönergesi, raporu ya da teknik toplantı tutanağını chess-results ve TSF il sitesindeki yönergeyle doldurup PDF olarak kaydet.", Ico.Doc);
+        _btnReport = HeaderButton("Yönerge / Tutanak", "Turnuva yönergesi, raporu veya teknik toplantı tutanağını seçili kaynaktan hazırla.", Ico.Doc);
         _btnCards = HeaderButton("Masa Kartları", "Kategori masa kartlarını (A4 yatay, kategori renginde) bas.", Ico.TableCard);
         _btnBadges = HeaderButton("Yaka Kartları", "Hakem yaka kartlarını (85×54 / 90×60 mm, A4'e dizili, kesim işaretli) bas.", Ico.Badge);
         _btnReport.Click += (_, _) => OpenReport();
         _btnCards.Click += (_, _) => OpenCards();
         _btnBadges.Click += (_, _) => OpenBadges();
-        _btnAthletes = HeaderButton("Sporcu Kartları", "Sporcu yaka kartı (95×135 mm, A4'e 4) ve masa isimliği (190 mm, A4'e 3–4): liste chess-results'tan, TSF kayıt listesinden ya da Excel'den.", Ico.Pawn);
+        _btnAthletes = HeaderButton("Sporcu Kartları", "Sporcu yaka kartı (95×135 mm, A4'e 4) ve masa isimliği (190 mm, A4'e 3–4): liste Swiss-Manager klasöründen, chess-results'tan, TSF kayıt listesinden ya da Excel'den.", Ico.Pawn);
         _btnAthletes.Click += (_, _) => OpenAthletes();
     }
 
@@ -105,13 +107,29 @@ public partial class MainForm
     private void OpenReport()
     {
         if (BlockedForTsfEvent("Yönerge / tutanak")) return;
-        var cats = ToolCategories();
-        if (cats is null) return;
         UpdateConfigFromUi();
-        var ctx = new ReportContext(
-            _online, _eventTnr!.Value, CurrentEventName(), cats, CurrentProvince(),
-            async t => { var r = await RoundsOfAsync(t); return (r.Max, r.System); },
-            _config, () => SaveConfig(), AppPaths.DataDir, _outputDir, CategoryStatsAsync);
+        ReportContext ctx;
+        if (rbFolder.Checked)
+        {
+            if (GetFolderTools() is not { } folder) return;
+            var cats = folder.Categories.Select(c => c.Category).ToList();
+            ctx = new ReportContext(null, folder.EventKey, folder.EventName, cats,
+                ReportBuilder.DetectProvince(folder.EventName, folder.Info().GetValueOrDefault("Yer") ?? ""),
+                t => Task.FromResult((folder.FileFor(t).PlannedRounds, TournamentSystem.Swiss)),
+                _config, () => SaveConfig(), AppPaths.DataDir, _outputDir, c =>
+                {
+                    var f = folder.FileFor(c.Tnr);
+                    return Task.FromResult(new CategoryStats(f.PlayerCount, f.Players.Select(p => p.Rating ?? 0).DefaultIfEmpty().Max(), f.TimeControl));
+                }) { FolderData = folder };
+        }
+        else
+        {
+            var cats = ToolCategories();
+            if (cats is null) return;
+            ctx = new ReportContext(_online, _eventTnr!.Value, CurrentEventName(), cats, CurrentProvince(),
+                async t => { var r = await RoundsOfAsync(t); return (r.Max, r.System); },
+                _config, () => SaveConfig(), AppPaths.DataDir, _outputDir, CategoryStatsAsync);
+        }
         using var f = new ReportForm(ctx) { Icon = Icon };
         f.ShowDialog(this);
     }
@@ -123,6 +141,12 @@ public partial class MainForm
     private void OpenRegistration(IWin32Window? owner = null)
     {
         owner ??= this;
+        if (rbFolder.Checked)
+        {
+            MessageBox.Show(owner, "Swiss-Manager sporcu listesi Sporcu Kartları penceresinde açılır.",
+                "Sporcu listesi", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         if (IsTsfEvent && _config.Registrations.GetValueOrDefault(_eventTnr!.Value.ToString()) is { } treg)
         {
             MessageBox.Show(owner,
@@ -178,11 +202,27 @@ public partial class MainForm
 
     private void OpenCards()
     {
-        var cats = ToolCategories();
-        if (cats is null) return;
         UpdateConfigFromUi();
-        var ctx = new CardsContext(CurrentEventName(), CardCategories(cats), BoardCountAsync,
-            _config, () => SaveConfig(), AppPaths.DataDir, _outputDir);
+        CardsContext ctx;
+        if (rbFolder.Checked)
+        {
+            if (GetFolderTools() is not { } folder) return;
+            ctx = new CardsContext(folder.EventName, folder.Categories.Select(c => c.Category).ToList(), c =>
+            {
+                var file = folder.FileFor(c.Tnr);
+                var round = file.Rounds.LastOrDefault();
+                return Task.FromResult(round is null
+                    ? (file.PlayerCount / 2, $"Swiss-Manager: {file.PlayerCount} sporcu")
+                    : (round.Pairings.Count(p => !p.IsBye), $"Swiss-Manager: {round.Round}. tur eşleştirmesi"));
+            }, _config, () => SaveConfig(), AppPaths.DataDir, _outputDir);
+        }
+        else
+        {
+            var cats = ToolCategories();
+            if (cats is null) return;
+            ctx = new CardsContext(CurrentEventName(), CardCategories(cats), BoardCountAsync,
+                _config, () => SaveConfig(), AppPaths.DataDir, _outputDir);
+        }
         using var f = new CardsForm(ctx) { Icon = Icon };
         f.ShowDialog(this);
     }
@@ -204,6 +244,25 @@ public partial class MainForm
     private void OpenAthletes()
     {
         UpdateConfigFromUi();
+        if (rbFolder.Checked)
+        {
+            if (GetFolderTools() is not { } folder) return;
+            // Yalnız sporcu listesi değişirse taslak yenilenir. Sonuç ve tur kaydı düzenlemeleri etkilemez.
+            var roster = folder.Categories.Select(c => new { c.Category.Tnr, c.Category.Name, c.File.Players });
+            var fingerprint = folder.UnavailableCount == 0
+                ? Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(roster)))
+                : null;
+            var local = new Athletes.AthletesContext(folder.EventName, folder.EventKey,
+                folder.Categories.Select(c => c.Category).ToList(),
+                (key, _) => Task.FromResult(folder.FileFor(key).Players),
+                _config, () => SaveConfig(), AppPaths.DataDir, _outputDir, SwissManager: true)
+            {
+                SwissManagerRosterFingerprint = fingerprint
+            };
+            using var cards = new Athletes.AthletesForm(local) { Icon = Icon };
+            cards.ShowDialog(this);
+            return;
+        }
         bool online = rbOnline.Checked && _eventTnr is int;
         var cats = online ? CurrentCategories() : new List<CategoryRef>();
         if (online && cats.Count == 0)
@@ -231,15 +290,26 @@ public partial class MainForm
 
     private void OpenBadges()
     {
-        if (BlockedForTsfEvent("Yaka kartları (hakem listesi chess-results'tan gelir)")) return;
-        if (!rbOnline.Checked || _eventTnr is not int tnr)
+        if (BlockedForTsfEvent("Yaka kartları")) return;
+        UpdateConfigFromUi();
+        BadgesContext ctx;
+        if (rbFolder.Checked)
         {
-            MessageBox.Show(this, "Önce chess-results'tan bir turnuva seçin.", "Turnuva seçilmedi", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (GetFolderTools() is not { } folder) return;
+            ctx = new BadgesContext(folder.EventName, () => Task.FromResult(folder.Info()),
+                _config, () => SaveConfig(), AppPaths.DataDir, _outputDir, "Swiss-Manager");
+        }
+        else if (rbOnline.Checked && _eventTnr is int tnr)
+        {
+            ctx = new BadgesContext(CurrentEventName(), async () => await _online.GetInfoTableAsync(tnr),
+                _config, () => SaveConfig(), AppPaths.DataDir, _outputDir);
+        }
+        else
+        {
+            MessageBox.Show(this, "Bir Swiss-Manager klasörü veya chess-results turnuvası seçin.", "Turnuva seçilmedi",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        UpdateConfigFromUi();
-        var ctx = new BadgesContext(CurrentEventName(), async () => await _online.GetInfoTableAsync(tnr),
-            _config, () => SaveConfig(), AppPaths.DataDir, _outputDir);
         using var f = new BadgesForm(ctx) { Icon = Icon };
         f.ShowDialog(this);
     }

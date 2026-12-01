@@ -22,6 +22,8 @@ public sealed class ReportField
 /// <summary>chess-results dışındaki bilgi kaynakları.</summary>
 public sealed class ReportSources
 {
+    public string AutomaticOrigin { get; init; } = "chess-results";
+
     /// <summary>Turnuva sonu raporu: final sıralamalarından hesaplanan değerler ve tablolar.</summary>
     public EndReportData? EndReport { get; init; }
     /// <summary>Kullanıcının önceki raporlarda verdiği, turnuvadan turnuvaya değişmeyen cevaplar.</summary>
@@ -223,7 +225,7 @@ public static class ReportBuilder
             ["ORGANIZASYON"] = Info("Organizatör", "Organizer"),
             ["DUSUNME_SURESI"] = FormatTimeControl(Info("Zaman kontrol", "Time control")),
             ["DIREKTOR"] = People(Info("Turnuva direkt", "Tournament director")),
-            ["BASHAKEM"] = FormatPerson(Info("Başhakem", "Chief Arbiter")),
+            ["BASHAKEM"] = People(Info("Başhakem", "Chief Arbiter")),
             ["HAKEMLER"] = People(Info("Hakem", "Arbiter")),
             ["KATEGORI_SAYISI"] = cats.Count > 0 ? cats.Count.ToString() : "",
             ["SISTEM"] = FormatSystems(cats),
@@ -336,7 +338,7 @@ public static class ReportBuilder
                     ? (analysis.FieldLabels.GetValueOrDefault(key) ?? Humanize(key[CustomPrefix.Length..]), "Şablondaki noktalı / boş yer. Boş bırakılırsa elle yazılmak üzere kalır.", true, false)
                     : (analysis.FieldLabels.GetValueOrDefault(key) ?? Humanize(key), "", false, false);
             var field = new ReportField { Key = key, Label = label, Hint = hint, Optional = optional, Multiline = multi };
-            if (auto.TryGetValue(key, out var a) && a.Length > 0) { field.Value = a; field.Source = ReportFieldSource.Automatic; field.Origin = "chess-results"; }
+            if (auto.TryGetValue(key, out var a) && a.Length > 0) { field.Value = a; field.Source = ReportFieldSource.Automatic; field.Origin = sources.AutomaticOrigin; }
             else if (suggested.TryGetValue(key, out var s)) { field.Value = s.Value; field.Source = ReportFieldSource.Suggested; field.Origin = s.Origin; }
             else field.Source = ReportFieldSource.Missing;
             draft.Fields.Add(field);

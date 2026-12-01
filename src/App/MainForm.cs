@@ -439,6 +439,7 @@ public partial class MainForm : Form
     private void source_CheckedChanged(object? sender, EventArgs e)
     {
         if (_loading || sender is RadioButton { Checked: false }) return;
+        ++_eventSeq;   // Kaynak başka bir kaynağa gidip geri dönse bile eski çevrimiçi işlemler geçersiz.
         UpdateSourceVisibility();
         UpdateConfigFromUi();   // kaynak hemen kaydedilir (program beklenmedik kapansa da açılışta aynı kaynak gelir)
         SaveConfig();
@@ -478,7 +479,14 @@ public partial class MainForm : Form
         grpFile.Visible = rbFile.Checked;
         grpFolder.Visible = rbFolder.Checked;
         grpQuick.Visible = rbOnline.Checked;
-        if (_grpLists is not null) _grpLists.Visible = rbOnline.Checked;
+        if (_grpLists is not null)
+        {
+            _grpLists.Visible = rbOnline.Checked || rbFolder.Checked;
+            _grpLists.Text = rbFolder.Checked ? "Listeler — A4 (eşleştirme · sonuç · hakem kâğıdı)"
+                : "Listeler — A4 (pano: eşleştirme · sonuç ve sıralama; hakem kağıtları)";
+            if (rbFolder.Checked) RefreshFolderListButtons(rebuild: true);
+            else if (rbOnline.Checked) BuildListButtons(CurrentCategories());
+        }
         RelayoutLeft();
         ShowPairings(CurrentSourceTournament());
         if (rbFolder.Checked && _folder is null && !_loading && _config.Online.SwissManagerFolder is { } dir && Directory.Exists(dir))
@@ -574,11 +582,11 @@ public partial class MainForm : Form
 
     private async Task LoadEventAsync(int tnr, bool silent = false, bool preferRememberedCategory = true)
     {
+        int seq = ++_eventSeq;
         if (tnr < 0) { await LoadRegistrationEventAsync(tnr, silent); return; } // TSF kayıttaki turnuva
         int currentRound;
         bool detailsHidden;
         IReadOnlyList<CategoryRef> cats;
-        int seq = ++_eventSeq;
         // Yanıt geldiğinde kaynak hâlâ çevrimiçi değilse ya da arada başka turnuva istendiyse sonuç uygulanmaz
         // (dosya/klasör açıkken geç gelen chess-results yanıtı onun tablosunu, adını ve tarihini değiştirmesin).
         bool Stale() => seq != _eventSeq || !rbOnline.Checked;
@@ -751,7 +759,7 @@ public partial class MainForm : Form
             flowQuick.Controls.Add(b);
         }
         btnPrintAll.Enabled = cats.Count > 0;
-        BuildListButtons(cats);
+        if (rbOnline.Checked) BuildListButtons(cats);
         RelayoutLeft();
     }
 
@@ -768,8 +776,10 @@ public partial class MainForm : Form
     /// döner (Berger) sistemde bütün turlar baştan eşli olduğundan kullanıcının seçtiği tur (kategorinin
     /// tur sayısıyla sınırlı; henüz seçilmediyse oynanan tur).
     /// </summary>
-    private int PrintRound((int Max, int Current, TournamentSystem System) r)
-        => r.Current > 0 && r.System.IsRoundRobin() && _rrRound is int n ? Math.Clamp(n, 1, Math.Max(r.Current, r.Max)) : r.Current;
+    private int PrintRound((int Max, int Current, TournamentSystem System) r) => PrintRound(r, _rrRound);
+
+    private static int PrintRound((int Max, int Current, TournamentSystem System) r, int? bergerRound)
+        => r.Current > 0 && r.System.IsRoundRobin() && bergerRound is int n ? Math.Clamp(n, 1, Math.Max(r.Current, r.Max)) : r.Current;
 
     private string QuickTip(CategoryRef c)
     {
@@ -1036,6 +1046,20 @@ public partial class MainForm : Form
     }
 
     // ================= Hızlı baskı (kısayollar) =================
+    private readonly record struct OnlinePrintSource(int Revision, int? Tournament, string? Name, string? Date, int? BergerRound);
+
+    private OnlinePrintSource CaptureOnlinePrintSource()
+        => new(_eventSeq, _eventTnr, _config.Tournament.Name, _config.Tournament.Date, _rrRound);
+
+    private bool ContinueOnlinePrint(OnlinePrintSource source)
+    {
+        if (IsDisposed || Disposing) return false;
+        if (rbOnline.Checked && source.Revision == _eventSeq && source.Tournament == _eventTnr) return true;
+
+        SetStatus("Veri kaynağı veya turnuva değişti; baskı hazırlanmadı.", ok: false);
+        return false;
+    }
+
     /// <summary>
     /// Kategori kısayolu: o kategorinin EN SON eşlenmiş turunu tek tıkla basar. Masalar listede o
     /// kategori/tur için yapılmış seçime uyar; seçim yapılmadıysa BAY hariç hepsi basılır.
@@ -1043,22 +1067,26 @@ public partial class MainForm : Form
     /// </summary>
     private async void quickCategory_Click(object? sender, EventArgs e)
     {
-        if (sender is not Button { Tag: CategoryRef cat }) return;
+        if (!rbOnline.Checked || sender is not Button { Tag: CategoryRef cat }) return;
         SetBusy(true);
         try
         {
             UpdateConfigFromUi();
+            var source = CaptureOnlinePrintSource();
             if (!_roundCache.TryGetValue(cat.Tnr, out var r))
             {
-                var info = await _online.GetEventAsync(cat.Tnr); _ranked[cat.Tnr] = info.RankedRound;
+                var info = await _online.GetEventAsync(cat.Tnr);
+                if (!ContinueOnlinePrint(source)) return;
+                _ranked[cat.Tnr] = info.RankedRound;
                 r = (info.MaxRound, info.CurrentRound, info.System);
                 _roundCache[cat.Tnr] = r;
                 UpdateQuickButton(cat);
             }
             if (r.Current <= 0) { SetStatus($"{ButtonText(cat)}: henüz eşleştirme yayımlanmamış.", ok: false); return; }
 
-            int rd = PrintRound(r); // Berger: seçilen tur
-            var t = await FetchCategoryAsync(cat, rd);
+            int rd = PrintRound(r, source.BergerRound);
+            var t = await FetchCategoryAsync(cat, rd, source: source);
+            if (!ContinueOnlinePrint(source)) return;
             if (t.Pairings.Count == 0) { SetStatus($"{ButtonText(cat)} • {rd}. tur: basılacak masa yok.", ok: false); return; }
             SetStatus($"{ButtonText(cat)} • {rd}. tur: {t.Pairings.Count} masa yazdırılıyor…", ok: true);
             PrintTournament(t, _config.Layout.CopiesPerBoard);
@@ -1071,7 +1099,9 @@ public partial class MainForm : Form
     private async void btnPrintAll_Click(object? sender, EventArgs e)
     {
         if (BlockedForTsfEvent("Notasyon")) return;
-        var cats = CurrentCategories();
+        var folder = rbFolder.Checked ? GetFolderTools() : null;
+        if (rbFolder.Checked && folder is null) return;
+        var cats = folder is null ? CurrentCategories() : folder.Categories.Select(c => c.Category).ToList();
         if (cats.Count == 0) { SetStatus("Önce bir turnuva yükleyin.", ok: false); return; }
         SetBusy(true);
         try
@@ -1081,15 +1111,26 @@ public partial class MainForm : Form
             var perCategory = new List<(CategoryRef Cat, Tournament T)>();
             Tournament? first = null;
             int okCats = 0;
-            int pinnedRound = SelectedRound();   // hazırlık sürerken tur değiştirilse de bütün kategoriler bu turla çekilir
+            int pinnedRound = folder is null ? SelectedRound() : _folderRound;
+            var source = CaptureOnlinePrintSource();
             foreach (var cat in cats)
             {
-                SetStatus($"Çekiliyor: {cat.Name}…", ok: true);
+                if (folder is null && !ContinueOnlinePrint(source)) return;
+                SetStatus($"Hazırlanıyor: {cat.Name}…", ok: true);
                 Tournament t;
-                try { t = await FetchCategoryAsync(cat, selectedRound: pinnedRound); }
+                try
+                {
+                    t = folder is null ? await FetchCategoryAsync(cat, selectedRound: pinnedRound, source: source)
+                        : FolderPrintTournament(cat, folder.FileFor(cat.Tnr), pinnedRound);
+                }
                 catch (InvalidOperationException) // bu kategoride o tur henüz eşlenmemiş
                 {
                     Log($"• {cat.Name}: eşleştirme yok, atlandı.");
+                    continue;
+                }
+                catch (Parsers.ParseException) when (folder is not null)
+                {
+                    Log($"• {cat.Name}: {pinnedRound}. tur tamamlanmamış, atlandı.");
                     continue;
                 }
                 if (t.Pairings.Count == 0) { Log($"• {cat.Name}: masa yok, atlandı."); continue; }
@@ -1098,7 +1139,17 @@ public partial class MainForm : Form
                 perCategory.Add((cat, t));
                 okCats++;
             }
+            if (folder is null && !ContinueOnlinePrint(source)) return;
             if (all.Count == 0 || first is null) { SetStatus("Hiçbir kategoride yazdırılacak masa bulunamadı.", ok: false); return; }
+            if (folder is not null && okCats < cats.Count + folder.UnavailableCount)
+            {
+                var note = $"{pinnedRound}. turda basılacak masası olan {okCats} kategoriyle devam edilsin mi?";
+                if (MessageBox.Show(this, note, "Tüm kategorileri yazdır", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                {
+                    SetStatus("Toplu baskı iptal edildi.", ok: true);
+                    return;
+                }
+            }
             var printers = Overlay.PrintRouter.MultiTargets();
             if (printers.Count >= 2 && perCategory.Count >= 2)
                 PrintAcrossPrinters(perCategory, printers, _config.Layout.CopiesPerBoard);
@@ -1111,6 +1162,15 @@ public partial class MainForm : Form
         finally { SetBusy(false); }
     }
 
+    private Tournament FolderPrintTournament(CategoryRef cat, Parsers.TunxFile file, int round)
+    {
+        var t = StampCategory(file.ToTournament(round), EventGrouping.ShortCategory(cat.Name));
+        return ApplyConfigMeta(t with
+        {
+            Pairings = t.Pairings.Where(p => IsChecked((cat.Tnr, round), p)).Select(p => p with { Round = round }).ToList()
+        });
+    }
+
     private List<CategoryRef> CurrentCategories() =>
         flowCategories.Controls.OfType<RadioButton>().Select(r => r.Tag).OfType<CategoryRef>().ToList();
 
@@ -1118,8 +1178,10 @@ public partial class MainForm : Form
     /// Bir kategorinin turunu (verilmezse seçili tur, kategori o tura gelmediyse son tur) çekip
     /// normalize + kullanıcı seçimi (yoksa varsayılan: BAY ve hariç tutulanlar basılmaz) + meta uygular.
     /// </summary>
-    private async Task<Tournament> FetchCategoryAsync(CategoryRef cat, int? forceRound = null, int? selectedRound = null)
+    private async Task<Tournament> FetchCategoryAsync(CategoryRef cat, int? forceRound = null, int? selectedRound = null,
+        OnlinePrintSource? source = null)
     {
+        var requested = source ?? CaptureOnlinePrintSource();
         int round = forceRound ?? await ResolveRoundForCategoryAsync(cat.Tnr, selectedRound ?? SelectedRound());
         var raw = await _online.GetPairingsAsync(cat.Tnr, round, SystemOf(cat.Tnr));
         var t = Validation.Normalize(raw, keepByeSheets: true);
@@ -1131,7 +1193,7 @@ public partial class MainForm : Form
         var key = (cat.Tnr, round);
         t = t with { Pairings = t.Pairings.Where(p => IsChecked(key, p)).ToList() };
 
-        return ApplyConfigMeta(t);
+        return ApplyConfigMeta(t, requested.Name, requested.Date);
     }
 
     /// <summary>Tüm eşleştirmelere kategori kısa adını işler (notasyonda "Kategori" alanı için).</summary>
@@ -1406,7 +1468,7 @@ public partial class MainForm : Form
             e.SuppressKeyPress = true;
             _ = PrintGridListAsync(results: e.KeyCode == Keys.R); // Ctrl+E eşleştirme, Ctrl+R sonuç listesi
         }
-        else if (e.Control && e.KeyCode == Keys.H && !_busy && rbOnline.Checked && _eventTnr is not null)
+        else if (e.Control && e.KeyCode == Keys.H && !_busy && (rbFolder.Checked || rbOnline.Checked && _eventTnr is not null))
         {
             e.SuppressKeyPress = true;
             OpenArbiterSheets(); // Ctrl+H hakem eşleştirme kağıtları
@@ -1545,12 +1607,15 @@ public partial class MainForm : Form
 
     /// <summary>Config'teki turnuva adı/tarih bilgisini (varsa) kaynağa uygular.
     /// Turnuva adından kategori eki ("… A Kategorisi") HER ZAMAN atılır.</summary>
-    private Tournament ApplyConfigMeta(Tournament src) => src with
+    private Tournament ApplyConfigMeta(Tournament src)
+        => ApplyConfigMeta(src, _config.Tournament.Name, _config.Tournament.Date);
+
+    private static Tournament ApplyConfigMeta(Tournament src, string? name, string? date) => src with
     {
-        Name = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? src.Name : _config.Tournament.Name),
+        Name = EventGrouping.BaseName(string.IsNullOrWhiteSpace(name) ? src.Name : name),
         // Tek tarih (config'te seçilen/varsayılan); yoksa kaynaktan tek güne indir.
-        Date = !string.IsNullOrWhiteSpace(_config.Tournament.Date)
-            ? _config.Tournament.Date
+        Date = !string.IsNullOrWhiteSpace(date)
+            ? date
             : TournamentDates.Format(TournamentDates.DefaultPick(TournamentDates.Parse(src.Date))),
     };
 
@@ -1570,9 +1635,8 @@ public partial class MainForm : Form
         if (!_config.Overlay.IsConfigured)
             throw new UserMessageException("Önce Ayarlar'dan hazır kağıt şablonu tasarlayın.");
         // Kategori adı dosya adında; aynı ad varsa üzerine yazılmaz ("… (2).pdf").
-        var path = Overlay.SafeOutput.UniquePath(Path.Combine(_outputDir, BuildFileName(t, suffix + "_overlay")));
-        Overlay.OverlayPdfRenderer.Render(p => _config.TemplateFor(p.System), WithProvinces(t), path, _config.Layout.PageSize);
-        return path;
+        var path = Path.Combine(_outputDir, BuildFileName(t, suffix + "_overlay"));
+        return Overlay.OverlayPdfRenderer.RenderUnique(p => _config.TemplateFor(p.System), WithProvinces(t), path, _config.Layout.PageSize);
     }
 
     // ================= Ayarlar =================
@@ -1688,6 +1752,11 @@ public partial class MainForm : Form
         if (_grpLists is not null) _grpLists.Enabled = !busy;
         if (_btnGridList is not null) _btnGridList.Enabled = !busy;
         _busy = busy;
+        if (rbFolder.Checked)
+        {
+            btnPrint.Enabled = btnPdf.Enabled = !busy && FolderPrintBlockReason() is null;
+            RefreshFolderListButtons(rebuild: false);
+        }
         // Dönen bekleme imleci yerine durum satırının üstünde ince ilerleme çubuğu; hangi adımın yüklendiği
         // durum satırında yazar. Pencere kullanılabilir kalır (yalnız işle çakışan düğmeler kapanır).
         if (busy) PlaceBusyBar();

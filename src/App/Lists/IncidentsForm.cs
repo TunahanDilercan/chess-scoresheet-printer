@@ -45,6 +45,7 @@ public sealed class IncidentsForm : AppForm
     private readonly Label _status = new() { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(10, 11, 0, 0) };
     private readonly Label _hint = new() { AutoSize = true, ForeColor = Color.FromArgb(95, 122, 70), Margin = new Padding(14, 11, 0, 0) };
     private bool _loading;
+    private sealed record BoardPlayers(string White, string Black, string? SuggestedPlayer);
 
     private string Key => _ctx.EventTnr.ToString();
 
@@ -108,10 +109,13 @@ public sealed class IncidentsForm : AppForm
         };
         _grid.CellValueChanged += async (_, e) =>
         {
-            if (_loading || e.RowIndex < 0) return;
+            if (_loading || e.RowIndex < 0 || e.ColumnIndex < 0) return;
             var col = _grid.Columns[e.ColumnIndex].Name;
-            if (col is "Kategori" or "Round" or "Masa") await LookupAsync(_grid.Rows[e.RowIndex]);
-            Save();
+            var row = _grid.Rows[e.RowIndex];
+            if (col is "Kategori" or "Round" or "Masa") await LookupAsync(row);
+            else if (col == "Sporcu" && row.Tag is BoardPlayers players)
+                row.Tag = players with { SuggestedPlayer = null };
+            if (!IsDisposed && row.DataGridView is not null) Save();
         };
         _grid.UserDeletedRow += (_, _) => Save();
         _grid.CellContentClick += (_, e) => { if (e.RowIndex >= 0 && _grid.Columns[e.ColumnIndex].Name == "Swap") SwapPlayer(_grid.Rows[e.RowIndex]); };
@@ -210,30 +214,45 @@ public sealed class IncidentsForm : AppForm
     private async Task LookupAsync(DataGridViewRow row)
     {
         if (_ctx.LookupBoard is null) return;
+        var previous = row.Tag as BoardPlayers;
+        row.Tag = null;
+        _hint.Text = "";
+        if (previous?.SuggestedPlayer is { } suggested && Equals(row.Cells["Sporcu"].Value, suggested))
+            SetSuggestedPlayer(row, "");
+
         var cat = row.Cells["Kategori"].Value?.ToString() ?? "";
         var board = row.Cells["Masa"].Value?.ToString()?.Trim() ?? "";
         if (cat.Length == 0 || board.Length == 0 || !int.TryParse(row.Cells["Round"].Value?.ToString(), out var round) || round <= 0) return;
+
+        var request = new object(); // Aynı satırda eski sorgunun yanıtı yeni seçimi değiştirmesin.
+        row.Tag = request;
         (string White, string Black)? pair;
         try { pair = await _ctx.LookupBoard(cat, round, board); }
         catch { pair = null; }
-        if (IsDisposed || row.DataGridView is null) return;
+        if (IsDisposed || row.DataGridView is null || !ReferenceEquals(row.Tag, request)) return;
+        row.Tag = null;
         if (pair is not { } p) { _hint.Text = $"{cat} • {round}. tur • {board}. masa eşleştirmede bulunamadı."; return; }
-        row.Tag = p;
+
         _hint.Text = $"{board}. masa: Beyaz {p.White} — Siyah {p.Black}  (⇄ ile değiştirin)";
-        if (string.IsNullOrWhiteSpace(row.Cells["Sporcu"].Value?.ToString()))
-        {
-            _loading = true;
-            row.Cells["Sporcu"].Value = p.White;
-            _loading = false;
-        }
+        bool fill = string.IsNullOrWhiteSpace(row.Cells["Sporcu"].Value?.ToString());
+        row.Tag = new BoardPlayers(p.White, p.Black, fill ? p.White : null);
+        if (fill) SetSuggestedPlayer(row, p.White);
     }
 
     private void SwapPlayer(DataGridViewRow row)
     {
-        if (row.Tag is not ValueTuple<string, string> p) { _hint.Text = "Önce kategori, tur ve masayı girin."; return; }
-        var cur = row.Cells["Sporcu"].Value?.ToString();
-        row.Cells["Sporcu"].Value = cur == p.Item1 ? p.Item2 : p.Item1;
+        if (row.Tag is not BoardPlayers p) { _hint.Text = "Önce eşleşmesi bilinen bir kategori, tur ve masa girin."; return; }
+        var next = Equals(row.Cells["Sporcu"].Value, p.White) ? p.Black : p.White;
+        row.Tag = p with { SuggestedPlayer = next };
+        SetSuggestedPlayer(row, next);
         Save();
+    }
+
+    private void SetSuggestedPlayer(DataGridViewRow row, string player)
+    {
+        _loading = true;
+        try { row.Cells["Sporcu"].Value = player; }
+        finally { _loading = false; }
     }
 
     /// <summary>Tablodaki kayıtlar (boş satırlar atlanır).</summary>

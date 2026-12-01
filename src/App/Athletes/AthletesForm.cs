@@ -16,7 +16,11 @@ public sealed record AthletesContext(
     AppConfig Config,
     Action SaveConfig,
     string BaseDir,
-    string OutputDir);
+    string OutputDir,
+    bool SwissManager = false)
+{
+    internal string? SwissManagerRosterFingerprint { get; init; }
+}
 
 /// <summary>
 /// Sporcu yaka kartı ve isimlik: liste chess-results'tan (ELO/UKD/il TSF kayıt listesiyle), TSF kayıt
@@ -85,6 +89,7 @@ public sealed class AthletesForm : AppForm
     private readonly List<Image> _previewOwned = new();
     private Image? _tsfLogo;
     private bool _loading;
+    private bool _localRosterReady;
 
     public AthletesForm(AthletesContext ctx)
     {
@@ -97,6 +102,11 @@ public sealed class AthletesForm : AppForm
         BackColor = Color.FromArgb(250, 250, 247);
         this.FitToScreen();
 
+        if (_ctx.SwissManager)
+        {
+            _btnFromCr.Text = "Swiss-Manager’dan al";
+            _btnFromTsf.Visible = false;
+        }
         BuildLayout();
         _loading = true;
         LoadOptions();
@@ -107,6 +117,11 @@ public sealed class AthletesForm : AppForm
         UpdateOptionVisibility();
         UpdatePreview();
         UpdateSummary();
+        if (_ctx.SwissManager)
+            Shown += async (_, _) =>
+            {
+                if (!_localRosterReady) await FromChessResultsAsync();
+            };
         FormClosing += (_, _) => _busy.Cancel();
         _busy.BusyChanged += SetBusy;
         FormClosed += (_, _) => { SaveList(); lock (AthleteSheetPrinter.RenderLock) { DisposeImages(); _tsfLogo?.Dispose(); } };
@@ -161,7 +176,8 @@ public sealed class AthletesForm : AppForm
         var info = new Label
         {
             Dock = DockStyle.Top, Height = 44, ForeColor = Color.DimGray,
-            Text = "Listeyi chess-results'tan, TSF kayıt listesinden ya da Excel'den (eski yazdırma dosyalarınızın \"Veri_Listesi\" sayfası) alın. " +
+            Text = (_ctx.SwissManager ? "Liste Swiss-Manager klasöründen alınır. Excel’den de liste yükleyebilirsiniz. "
+                : "Listeyi chess-results'tan, TSF kayıt listesinden ya da Excel'den (eski yazdırma dosyalarınızın \"Veri_Listesi\" sayfası) alın. ") +
                    "Tabloda düzeltebilir, alttaki boş satıra yazarak ekleyebilir, Excel'den kopyalayıp Ctrl+V ile yapıştırabilirsiniz."
         };
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(0, 0, 0, 4) };   // dar pencerede alta iner
@@ -307,7 +323,8 @@ public sealed class AthletesForm : AppForm
         _btnFromCr.Enabled = _ctx.LoadStartingList is not null && _ctx.Categories.Count > 0;
         _btnFromTsf.Enabled = Registration.ProvinceBook.For(_ctx.Config, _ctx.EventTnr, _ctx.EventName) is { Entries.Count: > 0 };
         var tip = new ToolTip();
-        tip.SetToolTip(_btnFromCr, "Turnuvanın her kategorisinin başlangıç listesi; ELO, UKD ve il TSF kayıt listesiyle eşleştirilir.");
+        tip.SetToolTip(_btnFromCr, _ctx.SwissManager ? "Her kategorinin sporcu listesi, ELO ve ulusal rating bilgileri .TUNx dosyasından alınır."
+            : "Turnuvanın her kategorisinin başlangıç listesi; ELO, UKD ve il TSF kayıt listesiyle eşleştirilir.");
         tip.SetToolTip(_btnFromTsf, "TSF il sitesindeki kayıt listesi (ad, kategori, il, ELO, UKD).");
         tip.SetToolTip(_btnFromXls, "Excel dosyası (.xlsx/.xlsm): ad soyad, kategori, okul/kulüp/il, ELO, UKD sütunları.");
         tip.SetToolTip(_chkCatColors, "Her kategorinin çerçevesi kendi renginde basılır (masa kartlarıyla aynı renkler). Rengi değiştirmek için kategorinin renk düğmesine tıklayın.");
@@ -450,7 +467,8 @@ public sealed class AthletesForm : AppForm
         var cats = _ctx.Categories.ToList();
         bool titleInName = Cfg.TitleInName, line3Province = Cfg.Line3Source == "Province";
         int failed = 0;
-        var result = await RunBusy($"chess-results: {cats.Count} kategori", "kategori", async (progress, ct) =>
+        string source = _ctx.SwissManager ? "Swiss-Manager" : "chess-results";
+        var result = await RunBusy($"{source}: {cats.Count} kategori", "kategori", async (progress, ct) =>
         {
             // Kategoriler aynı anda (en çok 4) çekilir: sırayla çekmek kategori başına 1-3 sn bekletiyordu.
             var lists = new (string, IReadOnlyList<Player>)[cats.Count];
@@ -468,6 +486,8 @@ public sealed class AthletesForm : AppForm
             // il eşleştirmesi büyük listelerde ağır: arayüzü bekletmesin
             return await Task.Run(() =>
             {
+                if (_ctx.SwissManager)
+                    return (Athletes: AthleteLists.FromStartingLists(lists, null, null, titleInName, line3Province), HasReg: false);
                 var roster = lists.SelectMany(l => l.Item2.Select(p => new RosterPlayer(p.Name, p.Rating, l.Item1)));
                 var province = Registration.ProvinceBook.Resolver(_ctx.Config, _ctx.EventTnr, roster, _ctx.EventName);
                 var reg = Registration.ProvinceBook.For(_ctx.Config, _ctx.EventTnr, _ctx.EventName);
@@ -478,7 +498,8 @@ public sealed class AthletesForm : AppForm
         if (result.Athletes is null || IsDisposed) return;
         var r = result;
         Fill(r.Athletes);
-        Note($"chess-results: {r.Athletes.Count} sporcu, {cats.Count} kategori" + (r.HasReg ? " (ELO/UKD/il kayıt listesinden)" : "") +
+        if (_ctx.SwissManager) _localRosterReady = failed == 0;
+        Note($"{source}: {r.Athletes.Count} sporcu, {cats.Count} kategori" + (r.HasReg ? " (ELO/UKD/il kayıt listesinden)" : "") +
              (failed > 0 ? $" • {failed} kategori alınamadı" : ""));
     }
 
@@ -705,9 +726,13 @@ public sealed class AthletesForm : AppForm
         (_ctx.EventTnr is int t ? "t" + t : "liste") + ".json");
 
     private sealed record SavedRow(string Name, string Category, string Line3, int? Elo, int? Ukd, bool Print, int Copies);
+    private sealed record SavedRoster(string SourceFingerprint, List<SavedRow> Rows);
 
     private void SaveList()
     {
+        var fingerprint = _ctx.SwissManagerRosterFingerprint;
+        // Okuma iptal edildiyse veya bir kategori okunamadıysa kayıtlı listenin üzerine yazma.
+        if (_ctx.SwissManager && (!_localRosterReady || fingerprint is null)) return;
         try
         {
             _grid.EndEdit();
@@ -715,8 +740,10 @@ public sealed class AthletesForm : AppForm
                 .Select(r => (Row: r, A: AthleteOf(r))).Where(x => x.A is not null)
                 .Select(x => new SavedRow(x.A!.Name, x.A.Category, x.A.Line3, x.A.Elo, x.A.Ukd, x.Row.Cells["Bas"].Value is true, Num(x.Row.Cells["Adet"].Value) ?? 1))
                 .ToList();
-            Directory.CreateDirectory(Path.GetDirectoryName(ListFile)!);
-            File.WriteAllText(ListFile, JsonSerializer.Serialize(rows));
+            var json = _ctx.SwissManager
+                ? JsonSerializer.Serialize(new SavedRoster(fingerprint!, rows))
+                : JsonSerializer.Serialize(rows);
+            SafeOutput.Write(ListFile, path => File.WriteAllText(path, json));
         }
         catch { /* liste kaydı isteğe bağlı */ }
     }
@@ -726,7 +753,17 @@ public sealed class AthletesForm : AppForm
         try
         {
             if (!File.Exists(ListFile)) return;
-            var rows = JsonSerializer.Deserialize<List<SavedRow>>(File.ReadAllText(ListFile));
+            var json = File.ReadAllText(ListFile);
+            List<SavedRow>? rows;
+            if (_ctx.SwissManager)
+            {
+                if (_ctx.SwissManagerRosterFingerprint is not { } fingerprint) return;
+                var draft = JsonSerializer.Deserialize<SavedRoster>(json);
+                if (draft?.SourceFingerprint != fingerprint || draft.Rows is null) return;
+                rows = draft.Rows;
+                _localRosterReady = true;
+            }
+            else rows = JsonSerializer.Deserialize<List<SavedRow>>(json);
             if (rows is not { Count: > 0 }) return;
             Fill(rows.Select(r => new Athlete(r.Name, r.Category, r.Line3, r.Elo, r.Ukd)), rows.Select(r => (r.Print, r.Copies)).ToList());
             Note($"Son liste: {rows.Count} sporcu");

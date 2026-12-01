@@ -1,4 +1,5 @@
 using NotasyonOtomasyonu.App.Lists;
+using NotasyonOtomasyonu.App.Folder;
 using NotasyonOtomasyonu.App.Overlay;
 using NotasyonOtomasyonu.Core;
 using NotasyonOtomasyonu.Online;
@@ -71,7 +72,9 @@ public partial class MainForm
         lblSelection.Left += _btnGridList.Width + 4;
         lblSelection.Width -= _btnGridList.Width + 4;
         Icons.SetItem(_gridListMenu.Items.Add("Bu turun eşleştirme listesi", null, async (_, _) => await PrintGridListAsync(results: false)), Ico.ClipboardList);
-        Icons.SetItem(_gridListMenu.Items.Add("Bu turun sonuçları ve sıralama", null, async (_, _) => await PrintGridListAsync(results: true)), Ico.Podium);
+        var resultItem = _gridListMenu.Items.Add("Bu turun sonuçları", null, async (_, _) => await PrintGridListAsync(results: true));
+        Icons.SetItem(resultItem, Ico.Podium);
+        _gridListMenu.Opening += (_, _) => resultItem.Text = rbOnline.Checked ? "Bu turun sonuçları ve sıralama" : "Bu turun sonuçları";
         _gridListMenu.Items.Add(new ToolStripSeparator());
         Icons.SetItem(_gridListMenu.Items.Add("Hakem eşleştirme kağıtları…", null, (_, _) => OpenArbiterSheets()), Ico.ClipboardCheck);
         Icons.SetItem(_gridListMenu.Items.Add("Ceza / itiraz kayıtları…", null, (_, _) => OpenIncidents()), Ico.DocAlert);
@@ -109,9 +112,11 @@ public partial class MainForm
     private void BuildListButtons(IReadOnlyList<CategoryRef> cats)
     {
         if (_grpLists is null || _flowPairLists is null || _flowResultLists is null) return;
-        _flowPairLists.Controls.Clear();
-        _flowResultLists.Controls.Clear();
-        _flowArbiter?.Controls.Clear();
+        foreach (var panel in new[] { _flowPairLists, _flowResultLists, _flowArbiter })
+        {
+            if (panel is null) continue;
+            while (panel.Controls.Count > 0) panel.Controls[0].Dispose();
+        }
         foreach (var c in cats)
         {
             _flowPairLists.Controls.Add(SmallButton("", c, async (_, _) => await PrintListsAsync(new[] { c }, results: false)));
@@ -121,7 +126,7 @@ public partial class MainForm
         }
         if (_btnAllArbiter is null && _grpLists is not null)
         {
-            _btnAllArbiter = Icons.Set(SmallButton("Tümü", null, async (_, _) => await PrintArbiterShortcutAsync(CurrentCategories()), strong: true), Ico.Layers);
+            _btnAllArbiter = Icons.Set(SmallButton("Tümü", null, async (_, _) => await PrintArbiterShortcutAsync(CurrentListCategories()), strong: true), Ico.Layers);
             _btnAllArbiter.AccessibleName = "Tüm kategorilerin hakem eşleştirme kağıdı";
             _listTip.SetToolTip(_btnAllArbiter, "Tüm kategorilerin hakem eşleştirme kağıdı — hakem kağıdı penceresindeki son tercihlerle (ceza formu, düzen, yazı boyu).");
             _grpLists.Controls.Add(_btnAllArbiter);
@@ -130,25 +135,70 @@ public partial class MainForm
         // "Tümü" düğmeleri sağda ayrı sütunda (hızlı erişimdeki "Tüm Kategoriler" gibi); tek kategoride gerek yok.
         if (_btnAllPairLists is null)
         {
-            _btnAllPairLists = Icons.Set(SmallButton("Tümü", null, async (_, _) => await PrintListsAsync(CurrentCategories(), results: false), strong: true), Ico.Layers);
-            _btnAllResultLists = Icons.Set(SmallButton("Tümü", null, async (_, _) => await PrintListsAsync(CurrentCategories(), results: true), strong: true), Ico.Layers);
+            _btnAllPairLists = Icons.Set(SmallButton("Tümü", null, async (_, _) => await PrintListsAsync(CurrentListCategories(), results: false), strong: true), Ico.Layers);
+            _btnAllResultLists = Icons.Set(SmallButton("Tümü", null, async (_, _) => await PrintListsAsync(CurrentListCategories(), results: true), strong: true), Ico.Layers);
             _btnAllPairLists.AccessibleName = "Tüm kategorilerin eşleştirme listesi";
             _btnAllResultLists!.AccessibleName = "Tüm kategorilerin sonuç listesi";
             _listTip.SetToolTip(_btnAllPairLists, "Tüm kategorilerin son eşlenen turunun eşleştirme listesi (her kategori ayrı sayfa).");
-            _listTip.SetToolTip(_btnAllResultLists, "Tüm kategorilerin sonucu girilmiş son turunun sonuçları ve sıralaması (her kategori ayrı sayfa).");
+            _listTip.SetToolTip(_btnAllResultLists, "Her kategorinin tamamlanmış son turunun sonuç listesi (her kategori ayrı sayfa).");
             _grpLists.Controls.Add(_btnAllPairLists);
             _grpLists.Controls.Add(_btnAllResultLists);
         }
         _btnAllPairLists.Visible = _btnAllResultLists!.Visible = cats.Count > 1;
+        if (rbOnline.Checked) _btnAllPairLists.Enabled = _btnAllResultLists.Enabled = _btnAllArbiter!.Enabled = true;
     }
 
     private Button? _btnAllPairLists, _btnAllResultLists;
+    private readonly Dictionary<int, (int Paired, int Completed)> _folderListRounds = new();
+
+    private List<CategoryRef> CurrentListCategories()
+        => rbFolder.Checked ? FolderToolEntries().Select(e => e.Category).ToList() : CurrentCategories();
+
+    private void RefreshFolderListButtons(bool rebuild)
+    {
+        var entries = FolderToolEntries();
+        _folderListRounds.Clear();
+        if (_folder is { Available: true })
+            foreach (var (category, entry) in entries)
+                if (FolderEntryReady(entry))
+                    _folderListRounds[category.Tnr] = (entry.File!.LastRound, FolderToolData.LastResultRound(entry.File));
+
+        UpdateFolderBulkButton();
+        var cats = entries.Select(x => x.Category).ToList();
+        if (rebuild) BuildListButtons(cats);
+        else foreach (var c in cats) UpdateListButtons(c);
+        if (_btnAllPairLists is not null) _btnAllPairLists.Enabled = _folderListRounds.Values.Any(r => r.Paired > 0);
+        if (_btnAllResultLists is not null) _btnAllResultLists.Enabled = _folderListRounds.Values.Any(r => r.Completed > 0);
+        if (_btnAllArbiter is not null) _btnAllArbiter.Enabled = _folderListRounds.Values.Any(r => r.Paired > 0);
+    }
+
+    private void UpdateFolderBulkButton()
+        => _btnFolderPrintAll.Enabled = !_busy && _folderRound > 0 && FolderCategoryKey() is int active
+            && _folderListRounds.GetValueOrDefault(active).Paired >= _folderRound;
 
     /// <summary>Kategorinin liste düğmelerinin yazısı: "Açık · T5" (eşleştirme) ve "Açık · T4" (sonuç).</summary>
     private void UpdateListButtons(CategoryRef c)
     {
         if (_flowPairLists is null || _flowResultLists is null) return;
         var name = CompactName(c);
+        if (rbFolder.Checked)
+        {
+            var (paired, completed) = _folderListRounds.GetValueOrDefault(c.Tnr);
+            void Update(FlowLayoutPanel? panel, int round)
+            {
+                if (panel is null) return;
+                foreach (var b in panel.Controls.OfType<Button>().Where(b => b.Tag is CategoryRef key && key.Tnr == c.Tnr))
+                {
+                    b.Enabled = round > 0;
+                    b.Text = round > 0 ? $"{name} T{round}" : $"{name} —";
+                    _listTip.SetToolTip(b, round > 0 ? $"{c.Name} • {round}. tur (Swiss-Manager)" : $"{c.Name} • hazır tur yok");
+                }
+            }
+            Update(_flowPairLists, paired);
+            Update(_flowResultLists, completed);
+            Update(_flowArbiter, paired);
+            return;
+        }
         bool known = _roundCache.TryGetValue(c.Tnr, out var r);
         int pr = known ? PrintRound(r) : 0;
         foreach (var b in _flowPairLists.Controls.OfType<Button>().Where(x => x.Tag is CategoryRef k && k.Tnr == c.Tnr))
@@ -237,7 +287,26 @@ public partial class MainForm
         try
         {
             UpdateConfigFromUi();
-            var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? CurrentEventName() : _config.Tournament.Name);
+            if (rbFolder.Checked)
+            {
+                if (GetFolderTools() is not { } folder) return;
+                var keys = cats.Select(c => c.Tnr).ToHashSet();
+                var localBlocks = new List<ListBlock>();
+                foreach (var (cat, file) in folder.Categories.Where(c => keys.Contains(c.Category.Tnr)))
+                {
+                    int round = forceRound ?? (results ? FolderToolData.LastResultRound(file) : file.LastRound);
+                    if (round <= 0 || round > file.LastRound) continue;
+                    var t = file.ToTournament(round);
+                    localBlocks.Add(new ListBlock(EventGrouping.BaseName(folder.EventName), cat.Name,
+                        new[] { ListPrinter.RoundSection(t, round, results, FolderToolData.RoundWhen(file, round)) }));
+                }
+                if (localBlocks.Count == 0)
+                    SetStatus(results ? "Dosyalarda tamamlanmış tur sonucu yok." : "Dosyalarda eşleştirme yok.", ok: false);
+                else await ShowListAsync(localBlocks, results);
+                return;
+            }
+            var source = CaptureOnlinePrintSource();
+            var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(source.Name) ? CurrentEventName() : source.Name);
             var blocks = new List<ListBlock>();
             var skipped = new List<string>();
             foreach (var cat in cats)
@@ -245,20 +314,24 @@ public partial class MainForm
                 if (cat.Tnr < 0) { skipped.Add(cat.Name); continue; } // kayıttaki turnuva: henüz eşleştirme yok
                 SetStatus($"Liste hazırlanıyor: {cat.Name}…", ok: true);
                 var r = await RoundsOfAsync(cat.Tnr);
+                if (!ContinueOnlinePrint(source)) return;
                 if (results && forceRound is null && !_ranked.ContainsKey(cat.Tnr))
                 {
                     var info = await _online.GetEventAsync(cat.Tnr);
+                    if (!ContinueOnlinePrint(source)) return;
                     _ranked[cat.Tnr] = info.RankedRound;
                 }
                 UpdateListButtons(cat);
-                int round = forceRound ?? (results ? _ranked.GetValueOrDefault(cat.Tnr) : PrintRound(r));
+                int round = forceRound ?? (results ? _ranked.GetValueOrDefault(cat.Tnr) : PrintRound(r, source.BergerRound));
                 if (round <= 0) { skipped.Add(cat.Name); continue; }
 
                 Tournament t;
                 try { t = await _online.GetPairingsAsync(cat.Tnr, round, r.System); }
                 catch (InvalidOperationException) { skipped.Add(cat.Name); continue; }
 
+                if (!ContinueOnlinePrint(source)) return;
                 var sections = new List<ListSection> { ListPrinter.RoundSection(t, round, results, await RoundWhenAsync(cat.Tnr, round)) };
+                if (!ContinueOnlinePrint(source)) return;
                 if (results)
                 {
                     try
@@ -268,9 +341,11 @@ public partial class MainForm
                     }
                     catch (Exception ex) { Log($"• {cat.Name}: sıralama alınamadı ({FriendlyNet(ex)})."); }
                 }
+                if (!ContinueOnlinePrint(source)) return;
                 blocks.Add(new ListBlock(eventName, cat.Name, sections));
             }
 
+            if (!ContinueOnlinePrint(source)) return;
             if (blocks.Count == 0)
             {
                 SetStatus(results ? "Henüz sonucu girilmiş tur yok." : "Henüz eşleştirme yayımlanmamış.", ok: false);
@@ -297,7 +372,10 @@ public partial class MainForm
         var t = GridListTournament();
         if (results && rbFolder.Checked && !t.Pairings.Any(p => !p.IsBye && !string.IsNullOrWhiteSpace(p.Result)))
             SetStatus("Bu turun sonuçları Swiss-Manager dosyasında henüz yok; liste boş sonuç sütunuyla açılıyor.", ok: false);
-        var block = new ListBlock(t.Name, t.Pairings.FirstOrDefault()?.Category ?? "", new[] { ListPrinter.RoundSection(t, t.RoundNo, results, null) });
+        var folderEntry = rbFolder.Checked && _folderSel is { } path ? _folder?.Get(path) : null;
+        var category = folderEntry is not null ? FolderTitle(folderEntry) : t.Pairings.FirstOrDefault()?.Category ?? "";
+        var when = folderEntry?.File is { } f ? FolderToolData.RoundWhen(f, t.RoundNo) : null;
+        var block = new ListBlock(t.Name, category, new[] { ListPrinter.RoundSection(t, t.RoundNo, results, when) });
         await ShowListAsync(new[] { block }, results);
     }
 
@@ -327,12 +405,36 @@ public partial class MainForm
 
     private void OpenIncidents()
     {
-        if (_eventTnr is not int tnr) { SetStatus("Önce bir turnuva seçin.", ok: false); return; }
         UpdateConfigFromUi();
-        var sel = SelectedCategory();
-        var ctx = new IncidentsContext(tnr, CurrentEventName(), CurrentCategories().Select(IncidentCategoryName).Distinct().ToList(),
-            sel is null ? null : IncidentCategoryName(sel), IsTsfEvent ? 0 : SelectedRound(), null,
-            IsTsfEvent ? null : LookupBoardAsync, _config, () => SaveConfig());
+        IncidentsContext ctx;
+        int tnr;
+        if (rbFolder.Checked)
+        {
+            if (GetFolderTools() is not { } folder) return;
+            tnr = folder.EventKey;
+            var cats = folder.Categories.Select(c => IncidentCategoryName(c.Category)).Distinct().ToList();
+            var active = folder.Categories.FirstOrDefault(c => c.Category.IsCurrent).Category;
+            ctx = new IncidentsContext(tnr, folder.EventName, cats, active is null ? null : IncidentCategoryName(active), _folderRound, null,
+                (category, round, board) =>
+                {
+                    var file = folder.Categories.FirstOrDefault(c => IncidentCategoryName(c.Category) == category).File;
+                    var p = file?.Rounds.FirstOrDefault(r => r.Round == round)?.Pairings.FirstOrDefault(p => p.BoardText == board);
+                    return Task.FromResult<(string, string)?>(p?.Black is { } black ? (p.White.Name, black.Name) : null);
+                }, _config, () => SaveConfig());
+        }
+        else
+        {
+            if (!rbOnline.Checked || _eventTnr is not int onlineKey)
+            {
+                SetStatus("Önce bir turnuva seçin.", ok: false);
+                return;
+            }
+            tnr = onlineKey;
+            var sel = SelectedCategory();
+            ctx = new IncidentsContext(tnr, CurrentEventName(), CurrentCategories().Select(IncidentCategoryName).Distinct().ToList(),
+                sel is null ? null : IncidentCategoryName(sel), IsTsfEvent ? 0 : SelectedRound(), null,
+                IsTsfEvent ? null : LookupBoardAsync, _config, () => SaveConfig());
+        }
         using var f = new IncidentsForm(ctx) { Icon = Icon };
         f.ShowDialog(this);
         var n = _config.Incidents.GetValueOrDefault(tnr.ToString())?.Count ?? 0;
@@ -357,26 +459,34 @@ public partial class MainForm
     private async Task PrintArbiterShortcutAsync(IReadOnlyList<CategoryRef> cats)
     {
         if (BlockedForTsfEvent("Hakem eşleştirme kağıtları")) return;
-        cats = cats.Where(c => c.Tnr > 0).ToList();
+        var folder = rbFolder.Checked ? GetFolderTools() : null;
+        if (rbFolder.Checked && folder is null) return;
+        var localKeys = folder?.Categories.Select(c => c.Category.Tnr).ToHashSet();
+        cats = cats.Where(c => localKeys?.Contains(c.Tnr) ?? c.Tnr > 0).ToList();
         if (cats.Count == 0) { SetStatus("Önce bir turnuva yükleyin.", ok: false); return; }
         var cfg = _config.ArbiterSheets;
         SetBusy(true);
         try
         {
             UpdateConfigFromUi();
+            var source = CaptureOnlinePrintSource();
+            var eventName = EventGrouping.BaseName(folder?.EventName ??
+                (string.IsNullOrWhiteSpace(source.Name) ? CurrentEventName() : source.Name));
             var sheets = new List<ArbiterSheet>();
             foreach (var c in cats)
             {
                 SetStatus($"Hakem kağıdı hazırlanıyor: {c.Name}…", ok: true);
-                var one = await LoadArbiterSheetAsync(c, null);
+                var one = folder is null ? await LoadArbiterSheetAsync(c, null, source.BergerRound)
+                    : FolderArbiterSheet(folder.FileFor(c.Tnr), c, null);
+                if (folder is null && !ContinueOnlinePrint(source)) return;
                 if (one is null) { Log($"• {c.Name}: eşleştirme yok, hakem kağıdına alınmadı."); continue; }
                 var list = cfg.AllRounds && one.Pairings.System.IsRoundRobin() ? await LoadArbiterRoundsAsync(c) : new List<ArbiterSheet> { one };
+                if (folder is null && !ContinueOnlinePrint(source)) return;
                 int group = cfg.Groups.GetValueOrDefault(c.Name, 1);
                 sheets.AddRange(list.Select(s => s with { Group = group }));
             }
             if (sheets.Count == 0) { SetStatus("Hakem kağıdı için eşleştirme bulunamadı.", ok: false); return; }
-            var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? CurrentEventName() : _config.Tournament.Name);
-            if (cfg.AllRounds && Lists.ArbiterSheetsForm.MissingRoundsMessage(cats.Select(c => (c.Name, (IReadOnlyList<int>)_arbiterMissing.GetValueOrDefault(c.Tnr, new List<int>())))) is { } miss
+            if (folder is null && cfg.AllRounds && Lists.ArbiterSheetsForm.MissingRoundsMessage(cats.Select(c => (c.Name, (IReadOnlyList<int>)_arbiterMissing.GetValueOrDefault(c.Tnr, new List<int>())))) is { } miss
                 && MessageBox.Show(this, miss, "Eksik turlar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             { SetStatus("Hakem kağıdı basılmadı (eksik turlar).", ok: true); return; }
             var printer = ArbiterSheetPrinter.FromConfig(sheets, eventName, cfg);
@@ -394,23 +504,46 @@ public partial class MainForm
     private void OpenArbiterSheets()
     {
         if (BlockedForTsfEvent("Hakem eşleştirme kağıtları")) return;
-        var cats = ToolCategories();
-        if (cats is null) return;
         UpdateConfigFromUi();
-        var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? CurrentEventName() : _config.Tournament.Name);
-        var ctx = new ArbiterSheetsContext(eventName, cats.Where(c => c.Tnr > 0).ToList(), LoadArbiterSheetAsync, LoadArbiterRoundsAsync,
-                                           _config.ArbiterSheets, () => SaveConfig(), _outputDir,
-                                           c => _arbiterMissing.GetValueOrDefault(c.Tnr, new List<int>()));
+        ArbiterSheetsContext ctx;
+        if (rbFolder.Checked)
+        {
+            if (GetFolderTools() is not { } folder) return;
+            ctx = new ArbiterSheetsContext(EventGrouping.BaseName(folder.EventName), folder.Categories.Select(c => c.Category).ToList(),
+                (c, round) => Task.FromResult(FolderArbiterSheet(folder.FileFor(c.Tnr), c, round)),
+                _ => Task.FromResult(new List<ArbiterSheet>()),
+                _config.ArbiterSheets, () => SaveConfig(), _outputDir);
+        }
+        else
+        {
+            var cats = ToolCategories();
+            if (cats is null) return;
+            var eventName = EventGrouping.BaseName(string.IsNullOrWhiteSpace(_config.Tournament.Name) ? CurrentEventName() : _config.Tournament.Name);
+            ctx = new ArbiterSheetsContext(eventName, cats.Where(c => c.Tnr > 0).ToList(), LoadArbiterSheetAsync, LoadArbiterRoundsAsync,
+                _config.ArbiterSheets, () => SaveConfig(), _outputDir,
+                c => _arbiterMissing.GetValueOrDefault(c.Tnr, new List<int>()));
+        }
         using var f = new ArbiterSheetsForm(ctx) { Icon = Icon };
         f.ShowDialog(this);
     }
 
+    private static ArbiterSheet? FolderArbiterSheet(Parsers.TunxFile f, CategoryRef cat, int? round)
+    {
+        int rd = round ?? f.LastRound;
+        if (rd <= 0 || rd > f.LastRound) return null;
+        var t = f.ToTournament(rd);
+        return t.Pairings.Any(p => !p.IsBye) ? new ArbiterSheet(cat.Name, rd, FolderToolData.RoundWhen(f, rd), t) : null;
+    }
+
     /// <summary>Kategorinin hakem kağıdı: verilen tur (yoksa son eşlenen tur); eşleştirme yoksa null.</summary>
-    private async Task<ArbiterSheet?> LoadArbiterSheetAsync(CategoryRef cat, int? round)
+    private Task<ArbiterSheet?> LoadArbiterSheetAsync(CategoryRef cat, int? round)
+        => LoadArbiterSheetAsync(cat, round, _rrRound);
+
+    private async Task<ArbiterSheet?> LoadArbiterSheetAsync(CategoryRef cat, int? round, int? bergerRound)
     {
         var r = await RoundsOfAsync(cat.Tnr);
         UpdateListButtons(cat);
-        int rd = round ?? PrintRound(r);
+        int rd = round ?? PrintRound(r, bergerRound);
         if (rd <= 0) return null;
         Tournament t;
         try { t = await _online.GetPairingsAsync(cat.Tnr, rd, r.System); }

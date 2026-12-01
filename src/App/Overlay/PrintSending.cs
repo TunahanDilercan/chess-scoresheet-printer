@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing.Printing;
 using System.Runtime.ExceptionServices;
 
@@ -22,11 +23,16 @@ public static class PrintSending
     {
         LastStopped = false;
         int pages = 0, stop = 0;
+        bool Stopping() => Volatile.Read(ref stop) != 0;
+        PrintEventHandler cancelBeforeStart = (_, e) => e.Cancel |= Stopping();
+        QueryPageSettingsEventHandler cancelBeforePage = (_, e) => e.Cancel |= Stopping();
         PrintPageEventHandler count = (_, e) =>
         {
-            Interlocked.Increment(ref pages);
-            if (Volatile.Read(ref stop) == 1) { e.Cancel = true; e.HasMorePages = false; }
+            if (Stopping()) { e.Cancel = true; e.HasMorePages = false; }
+            else Interlocked.Increment(ref pages);
         };
+        doc.BeginPrint += cancelBeforeStart;
+        doc.QueryPageSettings += cancelBeforePage;
         doc.PrintPage += count;
         try
         {
@@ -35,11 +41,12 @@ public static class PrintSending
                 doc.Print();   // arayüz döngüsü yok (testler, arka plan): doğrudan
                 return true;
             }
+            var documentName = doc.DocumentName;
             Exception? error = null;
             using var done = new ManualResetEventSlim();
             var thread = new Thread(() =>
             {
-                try { doc.Print(); }
+                try { if (!Stopping()) doc.Print(); }
                 catch (Exception ex) { error = ex; }
                 finally { done.Set(); }
             }) { IsBackground = true, Name = "Yazıcıya gönderim" };
@@ -48,16 +55,27 @@ public static class PrintSending
             if (!done.Wait(DialogDelay))
             {
                 using var dlg = new SendingDialog(done, () => Volatile.Read(ref pages), totalPages,
-                                                  () => Interlocked.Exchange(ref stop, 1));
+                    () =>
+                    {
+                        Interlocked.Exchange(ref stop, 1);
+                        _ = Task.Run(() => PrintJobs.CancelSending(documentName, keepTracking: true));
+                    });
                 var o = owner ?? Form.ActiveForm;
                 if (o is null) dlg.ShowDialog(); else dlg.ShowDialog(o);
             }
             thread.Join();
-            if (error is not null && Volatile.Read(ref stop) == 0) ExceptionDispatchInfo.Throw(error);
-            LastStopped = Volatile.Read(ref stop) == 1;
+            LastStopped = Stopping();
+            // Stop can arrive before the driver has put the job in the queue. Check it again after the driver returns.
+            if (LastStopped) _ = Task.Run(() => PrintJobs.CancelSending(documentName, keepTracking: false));
+            else if (error is not null) ExceptionDispatchInfo.Throw(error);
             return !LastStopped;
         }
-        finally { doc.PrintPage -= count; }
+        finally
+        {
+            doc.BeginPrint -= cancelBeforeStart;
+            doc.QueryPageSettings -= cancelBeforePage;
+            doc.PrintPage -= count;
+        }
     }
 
     /// <summary>"Yazıcıya gönderiliyor: 37/120 sayfa" + Durdur. Gönderim bitince kendiliğinden kapanır.</summary>
@@ -83,14 +101,15 @@ public static class PrintSending
             var bar = new ProgressBar { Width = UiScale.Px(380), Height = UiScale.Px(14), Maximum = Math.Max(1, total),
                                         Style = total > 0 ? ProgressBarStyle.Continuous : ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 25 };
             var hint = new Label { AutoSize = true, MaximumSize = new Size(UiScale.Px(380), 0), Margin = new Padding(3, 6, 3, 6),
-                                   Text = "Program bu sırada kullanılabilir. Durdur: kalan sayfalar gönderilmez, yazdırma sırasındaki işlerimiz silinir." };
+                                   Text = "Durdur, kalan sayfaların gönderimini ve bu yazdırma işini iptal eder." };
+            Stopwatch? stopWait = null;
             var btnStop = new Button { Text = "Durdur", AutoSize = true, ForeColor = Color.FromArgb(160, 50, 50), AccessibleName = "Yazdırmayı durdur" };
             btnStop.Click += (_, _) =>
             {
                 btnStop.Enabled = false;
                 label.Text = "Durduruluyor…";
+                stopWait = Stopwatch.StartNew();
                 stop();
-                _ = Task.Run(PrintJobs.CancelPending);   // zaten yazdırma sırasına gidenleri de sil
             };
             flow.Controls.AddRange(new Control[] { label, bar, hint, btnStop });
             Controls.Add(flow);
@@ -98,7 +117,10 @@ public static class PrintSending
             {
                 if (done.IsSet) { _timer.Stop(); DialogResult = DialogResult.OK; return; }
                 int n = pages();
-                if (btnStop.Enabled) label.Text = total > 0 ? $"Yazıcıya gönderiliyor: {Math.Min(n, total)}/{total} sayfa" : $"Yazıcıya gönderiliyor: {n} sayfa";
+                if (stopWait is null)
+                    label.Text = total > 0 ? $"Yazıcıya gönderiliyor: {Math.Min(n, total)}/{total} sayfa" : $"Yazıcıya gönderiliyor: {n} sayfa";
+                else if (stopWait.Elapsed >= TimeSpan.FromSeconds(1))
+                    label.Text = "Yazıcı sürücüsünün yanıtı bekleniyor…";
                 if (total > 0) bar.Value = Math.Clamp(n, 0, bar.Maximum);
             };
             Shown += (_, _) => _timer.Start();

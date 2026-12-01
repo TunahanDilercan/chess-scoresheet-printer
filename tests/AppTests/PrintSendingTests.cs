@@ -72,7 +72,7 @@ public sealed class PrintSendingTests
             using var stopper = new System.Windows.Forms.Timer { Interval = 1200 };
             stopper.Tick += (_, _) =>
             {
-                var dlg = Application.OpenForms.OfType<Form>().FirstOrDefault(f => f.Text == "Yazıcıya gönderiliyor");
+                var dlg = form.OwnedForms.FirstOrDefault(f => f.Text == "Yazıcıya gönderiliyor");
                 var btn = dlg?.Controls.OfType<FlowLayoutPanel>().First().Controls.OfType<Button>().First(b => b.Text == "Durdur");
                 if (btn is null) return;
                 stopper.Stop();
@@ -90,6 +90,52 @@ public sealed class PrintSendingTests
         Assert.True(ticks >= 10, $"gönderim sırasında arayüz {ticks} kez çalıştı (donmamalı)");
     }
 
+    private sealed class WaitingDriver(ManualResetEventSlim entered, ManualResetEventSlim release) : PrintController
+    {
+        public override void OnStartPrint(PrintDocument doc, PrintEventArgs e)
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException("Test sürücüsü serbest bırakılmadı.");
+        }
+    }
+
+    [Fact]
+    public void StopDuringDriverStart_ShowsWaitAndCancelsBeforeRendering()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        bool clicked = false, sawWait = false;
+        int rendered = 0;
+        var sent = OnUi(form =>
+        {
+            using var doc = new PrintDocument { PrintController = new WaitingDriver(entered, release) };
+            doc.PrintPage += (_, _) => rendered++;
+            using var timer = new System.Windows.Forms.Timer { Interval = 25 };
+            timer.Tick += (_, _) =>
+            {
+                var dialog = form.OwnedForms.FirstOrDefault(f => f.Text == "Yazıcıya gönderiliyor");
+                if (dialog?.Controls.OfType<FlowLayoutPanel>().FirstOrDefault() is not { } content || !entered.IsSet) return;
+                if (!clicked)
+                {
+                    var stop = content.Controls.OfType<Button>().Single(b => b.Text == "Durdur");
+                    stop.PerformClick();
+                    clicked = true;
+                    return;
+                }
+                if (!content.Controls.OfType<Label>().Any(l => l.Text == "Yazıcı sürücüsünün yanıtı bekleniyor…")) return;
+                sawWait = true;
+                timer.Stop();
+                release.Set();
+            };
+            timer.Start();
+            return PrintSending.Run(doc, form, 1);
+        });
+        Assert.False(sent);
+        Assert.True(clicked && sawWait);
+        Assert.True(PrintSending.LastStopped);
+        Assert.Equal(0, rendered);
+    }
+
     [Fact]
     public void ShortSend_CompletesWithoutDialog()
     {
@@ -104,7 +150,7 @@ public sealed class PrintSendingTests
             using (var warm = SlowDoc(1, 0)) PrintSending.Run(warm, form, 1);   // sürücünün ilk başlatılması ölçüme girmesin
             using var doc = SlowDoc(3, 10);
             using var watch = new System.Windows.Forms.Timer { Interval = 20 };
-            watch.Tick += (_, _) => dialogSeen |= Application.OpenForms.OfType<Form>().Any(f => f.Text == "Yazıcıya gönderiliyor");
+            watch.Tick += (_, _) => dialogSeen |= form.OwnedForms.Any(f => f.Text == "Yazıcıya gönderiliyor");
             watch.Start();
             return PrintSending.Run(doc, form, 3);
         });

@@ -78,12 +78,38 @@ public sealed class SafeOutputTests : IDisposable
     }
 
     [Fact]
-    public void UniquePath_NeverReusesAnExistingFile()
+    public void UniqueWrite_UsesTheRequestedNameWhenFree()
     {
-        Assert.Equal(Path.Combine(_dir, "yeni.pdf"), SafeOutput.UniquePath(Path.Combine(_dir, "yeni.pdf")));
-        Assert.Equal(Path.Combine(_dir, "tur3 (2).pdf"), SafeOutput.UniquePath(Target));
-        File.WriteAllText(Path.Combine(_dir, "tur3 (2).pdf"), "x");
-        Assert.Equal(Path.Combine(_dir, "tur3 (3).pdf"), SafeOutput.UniquePath(Target));
+        var requested = Path.Combine(_dir, "yeni.pdf");
+        var actual = SafeOutput.WriteUnique(requested, tmp => File.WriteAllText(tmp, "YENİ PDF"));
+        Assert.Equal(requested, actual);
+        Assert.Equal("YENİ PDF", File.ReadAllText(actual));
+        Assert.Empty(Leftovers());
+    }
+
+    [Fact]
+    public async Task ConcurrentUniqueWrites_KeepAllOutputsWithoutRenderingAgain()
+    {
+        var before = Hash();
+        int renders = 0;
+        using var bothReady = new Barrier(2);
+
+        Task<string> Write(string content)
+            => Task.Run(() => SafeOutput.WriteUnique(Target, tmp =>
+            {
+                Interlocked.Increment(ref renders);
+                File.WriteAllText(tmp, content);
+                Assert.True(bothReady.SignalAndWait(TimeSpan.FromSeconds(10)), "İki çıktı aynı anda tamamlanmadı.");
+            }));
+
+        var paths = await Task.WhenAll(Write("BİRİNCİ PDF"), Write("İKİNCİ PDF"));
+
+        Assert.Equal(new[] { "tur3 (2).pdf", "tur3 (3).pdf" }, paths.Select(Path.GetFileName).Order());
+        Assert.Equal("BİRİNCİ PDF", File.ReadAllText(paths[0]));
+        Assert.Equal("İKİNCİ PDF", File.ReadAllText(paths[1]));
+        Assert.Equal(before, Hash());
+        Assert.Equal(2, renders);
+        Assert.Empty(Leftovers());
     }
 
     [Fact]

@@ -21,6 +21,14 @@ public static class OverlayPdfRenderer
 
     /// <param name="templateFor">Her kağıdın şablonu (sisteme göre farklı kağıt olabilir).</param>
     public static void Render(Func<Pairing, OverlayTemplate> templateFor, Tournament t, string outputPath, string pageSize = "A4")
+        => RenderCore(templateFor, t, outputPath, pageSize, uniqueOutput: false);
+
+    /// <summary>Önceki PDF'leri koruyarak kaydeder ve üretilen PDF'in yolunu döndürür.</summary>
+    public static string RenderUnique(Func<Pairing, OverlayTemplate> templateFor, Tournament t, string outputPath, string pageSize = "A4")
+        => RenderCore(templateFor, t, outputPath, pageSize, uniqueOutput: true);
+
+    private static string RenderCore(Func<Pairing, OverlayTemplate> templateFor, Tournament t, string outputPath, string pageSize,
+                                     bool uniqueOutput)
     {
         RenderInit.EnsureInitialized(); // QuestPDF lisansı + gömülü fontlar
 
@@ -38,7 +46,7 @@ public static class OverlayPdfRenderer
             return img;
         }
 
-        SafeOutput.Write(outputPath, tmp => Document.Create(doc =>
+        void WritePdf(string tmp) => Document.Create(doc =>
         {
             foreach (var pg in pages)
             {
@@ -89,6 +97,10 @@ public static class OverlayPdfRenderer
                     });
                 });
             }
-        }).GeneratePdf(tmp));
+        }).GeneratePdf(tmp);
+
+        if (uniqueOutput) return SafeOutput.WriteUnique(outputPath, WritePdf);
+        SafeOutput.Write(outputPath, WritePdf);
+        return outputPath;
     }
 }

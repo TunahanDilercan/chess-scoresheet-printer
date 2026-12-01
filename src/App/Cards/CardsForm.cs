@@ -388,12 +388,13 @@ public sealed class CardsForm : AppForm
             try { (n, source) = await _ctx.BoardCount(c); }
             catch { n = 0; source = "Masa sayısı bulunamadı"; }
             if (IsDisposed) return;
-            // Kayıt listesinde tek sporculu kategori: masa 0 (sporcu BAY); "?" yalnız sayı bulunamadıysa.
-            row.Cells["Masa"].Value = n > 0 || source.StartsWith("TSF") ? n.ToString() : "?";
+            // Tek sporculu kategoride masa sayısı 0 olabilir. "?" sayı bulunamadığında gösterilir.
+            bool local = source.StartsWith("Swiss-Manager", StringComparison.Ordinal);
+            row.Cells["Masa"].Value = n > 0 || local || source.StartsWith("TSF") ? n.ToString() : "?";
             row.Cells["Masa"].ToolTipText = source;
             if (!_countEdited.Contains(row.Index))
             {
-                row.Cells["Adet"].Value = Math.Max(1, n).ToString();
+                row.Cells["Adet"].Value = (local ? n : Math.Max(1, n)).ToString();
                 _countEdited.Remove(row.Index); // programın yazdığı değer "elle" sayılmasın
             }
             _countsPending--;

@@ -98,6 +98,164 @@ public sealed class FolderSourceTests : IDisposable
     }
 
     [Fact]
+    public void FolderTools_LoadLocalCardsReportsAndArbiterSheets_WithOldOnlineSelection()
+    {
+        Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, category: "A Kategorisi",
+            chief: "FA DENEME, Selen 12345678", arbiters: "Deneme Görevli"));
+        Put("b.TUNX", TunxSamples.Build(6, Two, category: "B Kategorisi",
+            chief: "FA DENEME, Selen 12345678", deputy: "Örnek Yardımcı"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            Info("_eventTnr").SetValue(app, -123); // önceki TSF/çevrimiçi seçim klasör araçlarını engellemesin
+            Assert.True(F<Button>(app, "_btnFolderPrintAll").Enabled);
+            Assert.Equal(2, F<FlowLayoutPanel>(app, "_flowArbiter").Controls.Count);
+            ObserveTool(app, "OpenBadges", f =>
+            {
+                var rows = DataRows(f);
+                if (rows.Count == 0) return false;
+                Assert.Equal(3, rows.Count); // aynı başhakem iki dosyada var
+                Assert.Equal("Selen DENEME", rows[0].Cells["Ad"].Value);
+                Assert.Equal("FIDE Hakemi", rows[0].Cells["Unvan"].Value);
+                Assert.Contains(rows, row => Equals("Başhakem Yardımcısı", row.Cells["Gorev"].Value));
+                return true;
+            });
+            ObserveTool(app, "OpenAthletes", f =>
+            {
+                var rows = DataRows(f);
+                if (rows.Count == 0) return false;
+                Assert.Equal(12, rows.Count);
+                Assert.Empty(Convert.ToString(rows[0].Cells["Elo"].Value) ?? "");
+                Assert.Equal("1499", Convert.ToString(rows[0].Cells["Ukd"].Value));
+                return true;
+            });
+            ObserveTool(app, "OpenCards", f =>
+            {
+                var rows = DataRows(f).Where(row => row.Tag is NotasyonOtomasyonu.Online.CategoryRef).ToList();
+                if (rows.Count == 0 || rows.Any(row => !row.Cells["Masa"].ToolTipText.StartsWith("Swiss-Manager"))) return false;
+                Assert.Equal(new[] { "2", "2" }, rows.Select(row => Convert.ToString(row.Cells["Masa"].Value)));
+                return true;
+            });
+            ObserveTool(app, "OpenReport", f =>
+            {
+                var draft = ToolField<NotasyonOtomasyonu.Online.ReportDraft?>(f, "_draft");
+                if (draft is null) return false;
+                Assert.Contains(draft.Fields, field => field.Value == "Deneme Salonu" && field.Origin == "Swiss-Manager");
+                Assert.Equal(2, draft.Categories.Count);
+                return true;
+            });
+            ObserveTool(app, "OpenArbiterSheets", f =>
+            {
+                var sheets = ToolField<System.Collections.IDictionary>(f, "_sheets");
+                if (sheets.Count < 2) return false;
+                Assert.Equal(new[] { 2, 3 }, sheets.Values.Cast<NotasyonOtomasyonu.App.Lists.ArbiterSheet>().Select(s => s.Round).Order());
+                return true;
+            });
+        });
+    }
+
+    [Fact]
+    public void FolderAthletes_PreservesEditsForSameRoster_AndLoadsChangedRoster()
+    {
+        var file = Put("a.TUNX", TunxSamples.Build(6, Two));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            ObserveTool(app, "OpenAthletes", f =>
+            {
+                var rows = DataRows(f);
+                if (rows.Count == 0) return false;
+                Assert.Equal(6, rows.Count);
+                rows[0].Cells["Ad"].Value = "Elle Düzeltilen Ad";
+                rows[0].Cells["Adet"].Value = "2";
+                return true;
+            });
+
+            File.WriteAllBytes(file, TunxSamples.Build(6, TunxSamples.Three));
+            Pump(() => Folder(app).Get(file) is { Pending: false, File.LastRound: 3 }, what: "yeni tur");
+            ObserveTool(app, "OpenAthletes", f =>
+            {
+                var rows = DataRows(f);
+                if (rows.Count == 0) return false;
+                Assert.Equal("Elle Düzeltilen Ad", rows[0].Cells["Ad"].Value);
+                Assert.Equal("2", rows[0].Cells["Adet"].Value);
+                return true;
+            });
+
+            File.WriteAllBytes(file, TunxSamples.Build(8, Array.Empty<(ushort, ushort, ushort)>()));
+            Pump(() => Folder(app).Get(file) is { Pending: false, File.PlayerCount: 8 }, what: "yeni sporcu listesi");
+            ObserveTool(app, "OpenAthletes", f =>
+            {
+                var rows = DataRows(f);
+                if (rows.Count == 0) return false;
+                Assert.Equal(8, rows.Count);
+                Assert.Contains(rows, row => Equals("Deneme OYUNCU08", row.Cells["Ad"].Value));
+                Assert.DoesNotContain(rows, row => Equals("Elle Düzeltilen Ad", row.Cells["Ad"].Value));
+                return true;
+            });
+        });
+    }
+
+    [Fact]
+    public void FolderBadges_CanLoadAChiefArbiterBeforePlayersAreAdded()
+    {
+        Put("a.TUNX", TunxSamples.Build(0, Array.Empty<(ushort, ushort, ushort)>(), chief: "Deneme Başhakem"));
+        Put("b.TUNX", TunxSamples.Build(6, Two, category: "B Kategorisi"));
+        OnSta(app =>
+        {
+            Open(app, _dir);
+            Assert.False(F<Button>(app, "_btnFolderPrintAll").Enabled);
+            Cats(app)[1].Checked = true;
+            Assert.True(F<Button>(app, "_btnFolderPrintAll").Enabled);
+            ObserveTool(app, "OpenBadges", f =>
+            {
+                var rows = DataRows(f);
+                if (rows.Count == 0) return false;
+                Assert.Equal("Başhakem", Assert.Single(rows).Cells["Gorev"].Value);
+                return true;
+            });
+            ObserveTool(app, "OpenCards", f =>
+            {
+                var row = DataRows(f).FirstOrDefault(r => Equals("0", r.Cells["Masa"].Value));
+                if (row is null) return false;
+                Assert.Equal("0", row.Cells["Adet"].Value);
+                return true;
+            });
+        });
+    }
+
+    private static T ToolField<T>(Form form, string name)
+        => (T)form.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(form)!;
+
+    private static List<DataGridViewRow> DataRows(Form form)
+        => ToolField<DataGridView>(form, "_grid").Rows.Cast<DataGridViewRow>().Where(r => !r.IsNewRow).ToList();
+
+    private static void ObserveTool(MainForm app, string method, Func<Form, bool> verify)
+    {
+        Exception? error = null;
+        bool checkedTool = false;
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        using var timer = new System.Windows.Forms.Timer { Interval = 25 };
+        timer.Tick += (_, _) =>
+        {
+            var window = app.OwnedForms.FirstOrDefault(f => f.Visible);
+            if (window is null) return;
+            try
+            {
+                checkedTool = verify(window);
+                if (!checkedTool && time.Elapsed < TimeSpan.FromSeconds(4)) return;
+            }
+            catch (Exception ex) { error = ex; }
+            timer.Stop();
+            window.Close();
+        };
+        timer.Start();
+        Call(app, method);
+        if (error is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        Assert.True(checkedTool, $"{method}: pencere yerel veriyi yüklemedi");
+    }
+
+    [Fact]
     public void FastCategorySwitching_ShowsTheLastSelected()
     {
         Put("a.TUNX", TunxSamples.Build(6, TunxSamples.Three, name: "Deneme Turnuvası", category: "A Kategorisi"));

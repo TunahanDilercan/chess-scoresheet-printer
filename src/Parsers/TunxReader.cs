@@ -23,6 +23,15 @@ public sealed record TunxFile(
     string? Problem,
     string? EndDate = null)
 {
+    public string? ChiefArbiter { get; init; }
+    public string? DeputyArbiters { get; init; }
+    public string? OtherArbiters { get; init; }
+    public string? Venue { get; init; }
+    public string? City { get; init; }
+    public string? TimeControl { get; init; }
+    public IReadOnlyList<(int Round, DateTime? Date, string Time)> Schedule { get; init; } =
+        Array.Empty<(int, DateTime?, string)>();
+
     /// <summary>Turnuva günleri: "28.11.2026 - 29.11.2026" (tek günse yalnız tarih); bugün turnuva günüyse o gün seçilir.</summary>
     public string? DateRange => Date is null ? null : EndDate is { } end && end != Date ? $"{Date} - {end}" : Date;
 
@@ -114,11 +123,19 @@ public static class TunxReader
         int n = U16(b, c + 0x13);
         if (type != 0)
             throw new ParseException("Bu dosya bireysel İsviçre turnuvası değil (Berger ve takım dosyaları henüz okunmuyor).");
-        if (n <= 0 || n > 5000) throw new ParseException("Dosyadaki oyuncu sayısı okunamadı.");
+        if (n > 5000) throw new ParseException("Dosyadaki oyuncu sayısı okunamadı.");
 
         int pos = HeaderSize;
-        string name = Str(b, ref pos).Trim();
-        string category = Str(b, ref pos).Trim();
+        var metadata = b.AsSpan(0, cfg);
+        string name = Str(metadata, ref pos).Trim();
+        string category = Str(metadata, ref pos).Trim();
+        // @echecs/tunx metadata indices, verified against saved tournament files.
+        var fields = new string?[15];
+        for (int i = 2; i < fields.Length && cfg - pos >= 2; i++)
+        {
+            if (U16(metadata, pos) * 2 > cfg - pos - 2) break;
+            fields[i] = Blank(Str(metadata, ref pos));
+        }
         string? date = DateOf(U32(b, c + 0x47));
         string? endDate = DateOf(U32(b, c + 0x4B));
 
@@ -137,7 +154,11 @@ public static class TunxReader
             var full = first.Length == 0 ? surname : surname.Length == 0 ? first : $"{surname}, {first}";
             players.Add(new Player(i + 1, full,
                 Title: Blank(s[4]), Rating: fide > 0 ? fide : national > 0 ? national : null,
-                Federation: Blank(s[10]), Club: Blank(s[9])));
+                Federation: Blank(s[10]), Club: Blank(s[9]))
+            {
+                FideRating = fide > 0 ? fide : null,
+                NationalRating = national > 0 ? national : null
+            });
         }
         if (pos != pai)
             throw new ParseException("Oyuncu bölümü beklenen yerde bitmiyor (desteklenmeyen Swiss-Manager sürümü olabilir).");
@@ -157,7 +178,12 @@ public static class TunxReader
             throw new ParseException("Swiss-Manager dosyası yarım kaydedilmiş (dosya sonu eksik); kayıt bitince yeniden okunacak.");
 
         var (rounds, problem) = SplitRounds(records, n, players);
-        return new TunxFile(name, category, date, plannedRounds, n, players, rounds, problem, endDate);
+        return new TunxFile(name, category, date, plannedRounds, n, players, rounds, problem, endDate)
+        {
+            ChiefArbiter = fields[3], DeputyArbiters = fields[4], OtherArbiters = fields[6],
+            Venue = fields[5], City = fields[10], TimeControl = fields[14],
+            Schedule = ReadSchedule(b.AsSpan(c, ply - c), plannedRounds)
+        };
     }
 
     /// <summary>
@@ -207,17 +233,36 @@ public static class TunxReader
         _ => null
     };
 
-    private static int Find(byte[] b, byte[] marker, int from) => b.AsSpan(from).IndexOf(marker) is var i and >= 0 ? i + from : -1;
-    private static void Need(byte[] b, int end) { if (end > b.Length) throw new ParseException("Swiss-Manager dosyası eksik (beklenenden kısa)."); }
-    private static ushort U16(byte[] b, int o) { Need(b, o + 2); return BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(o)); }
-    private static uint U32(byte[] b, int o) { Need(b, o + 4); return BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(o)); }
+    private static IReadOnlyList<(int Round, DateTime? Date, string Time)> ReadSchedule(ReadOnlySpan<byte> config, int rounds)
+    {
+        const int roundDataSize = 106, roundDateOffset = 30;
+        var schedule = new List<(int, DateTime?, string)>();
+        int marker = config.IndexOf(new byte[] { 0xA3, 0xFF, 0x89, 0x44 });
+        if (marker < 0) return schedule;
+        int pos = marker + 4;
+        for (int round = 1; round <= rounds && config.Length - pos >= 2; round++)
+        {
+            int textBytes = U16(config, pos) * 2;
+            if (textBytes > 64 || config.Length - pos < 2 + textBytes + roundDataSize) break;
+            string time = Str(config, ref pos).Trim();
+            DateTime? date = ParseDate(U32(config, pos + roundDateOffset));
+            pos += roundDataSize;
+            if (date.HasValue || time.Length > 0) schedule.Add((round, date, time));
+        }
+        return schedule;
+    }
 
-    private static string Str(byte[] b, ref int pos)
+    private static int Find(byte[] b, byte[] marker, int from) => b.AsSpan(from).IndexOf(marker) is var i and >= 0 ? i + from : -1;
+    private static void Need(ReadOnlySpan<byte> b, int end) { if (end > b.Length) throw new ParseException("Swiss-Manager dosyası eksik (beklenenden kısa)."); }
+    private static ushort U16(ReadOnlySpan<byte> b, int o) { Need(b, o + 2); return BinaryPrimitives.ReadUInt16LittleEndian(b[o..]); }
+    private static uint U32(ReadOnlySpan<byte> b, int o) { Need(b, o + 4); return BinaryPrimitives.ReadUInt32LittleEndian(b[o..]); }
+
+    private static string Str(ReadOnlySpan<byte> b, ref int pos)
     {
         int count = U16(b, pos);
         pos += 2;
         Need(b, pos + count * 2);
-        var s = Encoding.Unicode.GetString(b, pos, count * 2);
+        var s = Encoding.Unicode.GetString(b.Slice(pos, count * 2));
         pos += count * 2;
         return s;
     }
@@ -225,10 +270,12 @@ public static class TunxReader
     private static string? Blank(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     /// <summary>YYYYMMDD → "dd.MM.yyyy" (geçersizse null).</summary>
-    private static string? DateOf(uint v)
+    private static string? DateOf(uint v) => ParseDate(v)?.ToString("dd.MM.yyyy");
+
+    private static DateTime? ParseDate(uint v)
     {
         int y = (int)(v / 10000), m = (int)(v / 100 % 100), d = (int)(v % 100);
         if (y < 1990 || y > 2100 || m < 1 || m > 12 || d < 1 || d > DateTime.DaysInMonth(y, m)) return null;
-        return new DateTime(y, m, d).ToString("dd.MM.yyyy");
+        return new DateTime(y, m, d);
     }
 }

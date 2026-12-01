@@ -31,16 +31,16 @@ foreach ($d in $folder, $single, $velo, $upload) {
 $csproj = Join-Path $root "src\App\App.csproj"
 
 # Pakete kişisel dosya girmesin (ayar, yedek, günlük, çıktı): bulunursa yayın durur.
-$personal = '^(config.*\.json|.*\.bak|.*\.bozuk-.*|portable|.*\.log)$'
+$personal = '^(config.*\.json|.*\.bak|.*\.bozuk-.*|portable|.*\.log|.*\.(tunx|turx|tumx|tutx))$'
 function Assert-NoPersonalFiles([string]$Dir, [string]$What) {
-    $bad = @(Get-ChildItem $Dir -Recurse -File | Where-Object { $_.Name -match $personal -or $_.FullName -match '\\outputs\\' })
+    $bad = @(Get-ChildItem $Dir -Recurse -File | Where-Object { $_.Name -match $personal -or $_.FullName -match '\\(outputs|athletes)\\' })
     if ($bad.Count -gt 0) { throw "$What içinde kişisel dosya var, yayın durduruldu: " + (($bad | ForEach-Object Name) -join ', ') }
 }
 function Assert-NoPersonalEntries([string]$Archive) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $z = [IO.Compression.ZipFile]::OpenRead($Archive)
     try {
-        $bad = @($z.Entries | Where-Object { [IO.Path]::GetFileName($_.FullName) -match $personal -or $_.FullName -match '(^|/)outputs/' })
+        $bad = @($z.Entries | Where-Object { [IO.Path]::GetFileName($_.FullName) -match $personal -or $_.FullName -match '(^|/)(outputs|athletes)/' })
         if ($bad.Count -gt 0) { throw "$([IO.Path]::GetFileName($Archive)) içinde kişisel dosya var, yayın durduruldu: " + (($bad | ForEach-Object FullName) -join ', ') }
     } finally { $z.Dispose() }
 }

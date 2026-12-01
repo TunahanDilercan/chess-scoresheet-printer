@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing.Printing;
 using NotasyonOtomasyonu.App.Overlay;
+using NotasyonOtomasyonu.App.Folder;
 using NotasyonOtomasyonu.Core;
 using NotasyonOtomasyonu.Online;
 
@@ -8,7 +9,7 @@ namespace NotasyonOtomasyonu.App.Reports;
 
 /// <summary>Rapor penceresinin ana pencereden aldığı bağlam.</summary>
 public sealed record ReportContext(
-    ChessResultsService Service,
+    ChessResultsService? Service,
     int EventTnr,
     string EventName,
     IReadOnlyList<CategoryRef> Categories,
@@ -18,7 +19,10 @@ public sealed record ReportContext(
     Action SaveConfig,
     string BaseDir,
     string OutputDir,
-    Func<CategoryRef, Task<CategoryStats>>? CategoryStats = null);
+    Func<CategoryRef, Task<CategoryStats>>? CategoryStats = null)
+{
+    internal FolderToolData? FolderData { get; init; }
+}
 
 /// <summary>
 /// Turnuva yönergesi / raporu / teknik toplantı tutanağı. Şablon (gömülü ya da kullanıcının .docx'i)
@@ -57,6 +61,7 @@ public sealed class ReportForm : AppForm
     private const string ManualOrigin = "elle girildi";
 
     private readonly ReportContext _ctx;
+    private string SourceName => _ctx.FolderData is null ? "chess-results" : "Swiss-Manager";
     private readonly string _reportsDir;
 
     // chess-results verisi bir kez çekilir; şablon/yönerge değişince yalnız taslak yeniden kurulur.
@@ -150,7 +155,7 @@ public sealed class ReportForm : AppForm
         _btnDocx.Click += (_, _) => SaveDocx();
         Shown += async (_, _) =>
         {
-            var yon = LoadYonergelerAsync();      // TSF sitesi arka planda
+            var yon = _ctx.FolderData is null ? LoadYonergelerAsync() : Task.CompletedTask;
             await RebuildAsync();
             if (IsDisposed) return;
             await LoadPlayerCountsAsync();         // EK-C kontrolü için kategori sporcu sayıları
@@ -190,7 +195,7 @@ public sealed class ReportForm : AppForm
         tempoBar.Controls.Add(_btnTempo);
         _cboTempo.Margin = _cboPreset.Margin = new Padding(0, 2, 6, 0);
         var legend = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 24, Padding = new Padding(4, 3, 0, 0), WrapContents = false };
-        legend.Controls.Add(Icons.Caption(Ico.Ok, Icons.Accent, "chess-results"));
+        legend.Controls.Add(Icons.Caption(Ico.Ok, Icons.Accent, SourceName));
         legend.Controls.Add(Icons.Caption(Ico.Dot, Color.DarkGoldenrod, "önerilen (Kaynak sütununa bakın)"));
         legend.Controls.Add(Icons.Caption(Ico.Edit, Color.Gray, "eksik — tüm alanları bu tabloda düzenleyin, Enter ile alttakine geçin"));
         var fieldsPage = new TabPage("Bilgiler") { Padding = new Padding(6), BackColor = Color.White };
@@ -530,9 +535,18 @@ public sealed class ReportForm : AppForm
         {
             if (_info is null)
             {
-                _lblStatus.Text = "Turnuva bilgileri chess-results'tan çekiliyor (tarih, yer, hakemler, tur programı)…";
-                _info = await _ctx.Service.GetInfoTableAsync(_ctx.EventTnr);
-                try { _schedule = await _ctx.Service.GetScheduleAsync(_ctx.EventTnr); } catch { _schedule = new(); }
+                _lblStatus.Text = $"Turnuva bilgileri yükleniyor • {SourceName}";
+                if (_ctx.FolderData is { } folder)
+                {
+                    _info = folder.Info();
+                    _schedule = folder.Schedule();
+                }
+                else
+                {
+                    var service = _ctx.Service!;
+                    _info = await service.GetInfoTableAsync(_ctx.EventTnr);
+                    try { _schedule = await service.GetScheduleAsync(_ctx.EventTnr); } catch { _schedule = new(); }
+                }
                 _cats.Clear();
                 foreach (var c in _ctx.Categories)
                 {
@@ -571,6 +585,11 @@ public sealed class ReportForm : AppForm
     /// </summary>
     private async Task LoadEndReportAsync()
     {
+        if (_ctx.FolderData is { } folder)
+        {
+            _endReport = folder.Participation(DateTime.Today);
+            return;
+        }
         var list = new List<CategoryStandings>();
         foreach (var (cat, max, sys) in _cats)
         {
@@ -579,8 +598,9 @@ public sealed class ReportForm : AppForm
             ListTable? st = null;
             try
             {
-                ranked = (await _ctx.Service.GetEventAsync(cat.Tnr)).RankedRound;
-                if (ranked > 0) st = await _ctx.Service.GetStandingsAsync(cat.Tnr, ranked);
+                var service = _ctx.Service!;
+                ranked = (await service.GetEventAsync(cat.Tnr)).RankedRound;
+                if (ranked > 0) st = await service.GetStandingsAsync(cat.Tnr, ranked);
             }
             catch { /* bu kategori boş kalır, kullanıcı tablodan düzeltebilir */ }
             list.Add(new CategoryStandings(cat.Name, st, ranked, max, sys.IsTeam()));
@@ -601,7 +621,8 @@ public sealed class ReportForm : AppForm
             PullGrids();
             foreach (var f in _draft.Fields) if (f.Origin == ManualOrigin) manual[f.Key] = f.Value;
         }
-        _draft = BuildDraftFor(DocxTemplate.Analyze(_templateBytes));
+        var analysis = DocxTemplate.Analyze(_templateBytes);
+        _draft = BuildDraftFor(analysis);
         foreach (var f in _draft.Fields)
             if (manual.TryGetValue(f.Key, out var v))
             { f.Value = v; f.Origin = ManualOrigin; f.Source = v.Length > 0 ? ReportFieldSource.Suggested : ReportFieldSource.Missing; }
@@ -610,11 +631,13 @@ public sealed class ReportForm : AppForm
         SyncTempo();
         RunChecks();
         int missing = _draft.Fields.Count(f => f.Source == ReportFieldSource.Missing && !f.Optional);
-        _lblStatus.Text = $"{_draft.Fields.Count(f => f.Source == ReportFieldSource.Automatic)} alan chess-results'tan, " +
+        _lblStatus.Text = $"{SourceName} • {_draft.Fields.Count(f => f.Source == ReportFieldSource.Automatic)} alan otomatik, " +
                           $"{_draft.Fields.Count(f => f.Source == ReportFieldSource.Suggested)} alan öneriyle dolduruldu" +
                           (missing > 0 ? $" • {missing} eksik bilgi (kırmızı satırlar)" : " • eksik yok, kaydetmeye hazır") +
                           (_draft.HasCategoryTable ? $" • {_draft.Categories.Count} kategori" : "") +
-                          (_draft.HasProgramTable ? $" • {_draft.Program.Count} tur programı" : "");
+                          (_draft.HasProgramTable ? $" • {_draft.Program.Count} tur programı" : "") +
+                          (_ctx.FolderData is not null && analysis.Lists.Any(l => l is "siralama" or "derece")
+                              ? " • Sıralama ve dereceler Word çıktısına eklenebilir" : "");
     }
 
     private void FillGrids()
@@ -961,13 +984,23 @@ public sealed class ReportForm : AppForm
     private async Task EnsureNetListsAsync(TemplateAnalysis a)
     {
         bool Wants(string l) => a.Lists.Contains(l, StringComparer.OrdinalIgnoreCase) && !_netLists.ContainsKey(l);
+        if (_ctx.FolderData is { } folder)
+        {
+            if (Wants("sporcu"))
+                _netLists["sporcu"] = ReportLists.Players(folder.Categories.Select(c => (c.Category.Name, c.File.Players)), _ => null);
+            if (Wants("eslesme"))
+                _netLists["eslesme"] = ReportLists.Pairings(folder.Categories.Where(c => c.File.LastRound > 0)
+                    .Select(c => (c.Category.Name, c.File.ToTournament(c.File.LastRound))));
+            return;
+        }
+        var service = _ctx.Service!;
         if (Wants("sporcu"))
         {
             var lists = new List<(string, IReadOnlyList<Player>)>();
             foreach (var (cat, _, _) in _cats)
             {
                 _lblStatus.Text = $"Sporcu listesi: {cat.Name}…";
-                try { lists.Add((cat.Name, await _ctx.Service.GetStartingListAsync(cat.Tnr))); }
+                try { lists.Add((cat.Name, await service.GetStartingListAsync(cat.Tnr))); }
                 catch { lists.Add((cat.Name, Array.Empty<Player>())); }
             }
             var roster = lists.SelectMany(l => l.Item2.Select(p => new RosterPlayer(p.Name, p.Rating, l.Item1)));
@@ -982,8 +1015,8 @@ public sealed class ReportForm : AppForm
                 _lblStatus.Text = $"Eşleştirme: {cat.Name}…";
                 try
                 {
-                    var ev = await _ctx.Service.GetEventAsync(cat.Tnr);
-                    if (ev.CurrentRound > 0) rounds.Add((cat.Name, await _ctx.Service.GetPairingsAsync(cat.Tnr, ev.CurrentRound, sys)));
+                    var ev = await service.GetEventAsync(cat.Tnr);
+                    if (ev.CurrentRound > 0) rounds.Add((cat.Name, await service.GetPairingsAsync(cat.Tnr, ev.CurrentRound, sys)));
                 }
                 catch { /* eşleştirmesi olmayan kategori atlanır */ }
             }
@@ -1017,6 +1050,7 @@ public sealed class ReportForm : AppForm
         var (extraLists, extraValues) = Extras(analysis);
         return ReportBuilder.Build(_info!, _schedule, _cats, _ctx.EventName, _ctx.Province, analysis, new ReportSources
         {
+            AutomaticOrigin = SourceName,
             Remembered = _ctx.Config.ReportAnswers,
             EventMemory = _ctx.Config.ReportEventValues.GetValueOrDefault(_ctx.EventTnr.ToString()),
             Yonerge = _yonerge,

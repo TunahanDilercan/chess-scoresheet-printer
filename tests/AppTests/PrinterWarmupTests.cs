@@ -111,7 +111,7 @@ public sealed class PrinterWarmupTests : IDisposable
             using var timer = new System.Windows.Forms.Timer { Interval = 300 };
             timer.Tick += (_, _) =>
             {
-                var dlg = Application.OpenForms.OfType<Form>().FirstOrDefault(f => f.Text == "Yazıcıya bağlanılıyor");
+                var dlg = form.OwnedForms.FirstOrDefault(f => f.Text == "Yazıcıya bağlanılıyor");
                 if (dlg is null) return;
                 timer.Stop();
                 dlg.DialogResult = DialogResult.Cancel;

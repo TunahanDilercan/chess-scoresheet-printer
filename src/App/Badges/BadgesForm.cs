@@ -12,7 +12,8 @@ public sealed record BadgesContext(
     AppConfig Config,
     Action SaveConfig,
     string BaseDir,
-    string OutputDir);
+    string OutputDir,
+    string SourceName = "chess-results");
 
 /// <summary>
 /// Hakem yaka kartları: görevliler chess-results'tan gelir (direktör, başhakem, yardımcı, hakemler);
@@ -53,6 +54,7 @@ public sealed class BadgesForm : AppForm
     private readonly BusyStrip _busy = new();
     private readonly Button _btnNone = new() { Text = "Hiçbiri", AutoSize = true, Height = 40 };
     private bool _loading;
+    private string? _emptyListMessage;
 
     public BadgesForm(BadgesContext ctx)
     {
@@ -195,8 +197,8 @@ public sealed class BadgesForm : AppForm
         gridPanel.Controls.Add(new Label
         {
             Dock = DockStyle.Top, Height = 62, ForeColor = Color.DimGray,
-            Text = "Görevliler chess-results'tan gelir. Unvan, FIDE unvanından (IA/FA/NA) önerilir; TSF derecesini seçebilirsiniz (hatırlanır). " +
-                   "Listede olmayan görevliyi en alttaki boş satıra yazarak ekleyin."
+            Text = $"Görevli listesi • {_ctx.SourceName}\n" +
+                   "Eksik görevlileri boş satıra ekleyin. FIDE unvanı varsa derece önerilir; seçtiğiniz derece hatırlanır."
         });
 
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 64, Padding = new Padding(12), BackColor = Color.FromArgb(242, 242, 236) };
@@ -237,10 +239,18 @@ public sealed class BadgesForm : AppForm
     // ================= Veri =================
     private async Task LoadArbitersAsync()
     {
-        _lblStatus.Text = "Görevliler chess-results'tan alınıyor…";
+        _lblStatus.Text = $"Görevliler yükleniyor • {_ctx.SourceName}";
         List<ArbiterEntry> list;
-        try { list = Arbiters.FromInfo(await _ctx.LoadInfo()); }
-        catch { list = new(); _lblStatus.Text = "Görevliler alınamadı (çevrimdışı?) — satırları elle ekleyebilirsiniz."; }
+        try
+        {
+            list = Arbiters.FromInfo(await _ctx.LoadInfo());
+            if (list.Count == 0) _emptyListMessage = "Görevli listesi boş. İsimleri elle ekleyebilirsiniz.";
+        }
+        catch
+        {
+            list = new();
+            _emptyListMessage = "Görevliler alınamadı. İsimleri elle ekleyebilirsiniz.";
+        }
         if (IsDisposed) return;
         _loading = true;
         foreach (var a in list)
@@ -280,7 +290,7 @@ public sealed class BadgesForm : AppForm
     private void UpdateSummary()
     {
         var p = NewPrinter(Selected().ToList());
-        _lblStatus.Text = p.CardCount == 0 ? "Basılacak kart seçilmedi." : $"{p.CardCount} kart • {p.PageCount} sayfa A4 ({p.Cols}×{p.Rows})";
+        _lblStatus.Text = p.CardCount == 0 ? _emptyListMessage ?? "Basılacak kart seçilmedi." : $"{p.CardCount} kart • {p.PageCount} sayfa A4 ({p.Cols}×{p.Rows})";
         _btnPrint.Enabled = _btnPdf.Enabled = p.CardCount > 0;
     }
 

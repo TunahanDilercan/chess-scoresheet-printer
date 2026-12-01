@@ -47,10 +47,17 @@ public static class PrintJobs
     /// Yalnız sonucu kesin olan gönderimler takipten düşer: yazıcı sırası okunamadıysa ya da bir iş silinemediyse o
     /// gönderim takipte kalır (Durdur yeniden denenebilir).
     /// </summary>
-    public static (int Cancelled, string? Problem) CancelPending()
+    public static (int Cancelled, string? Problem) CancelPending() => CancelPending(null, keepTracking: false);
+
+    // A sending dialog stops only its own document. Keep its token until Print() finishes because the job
+    // may still be in the driver and absent from the queue.
+    internal static (int Cancelled, string? Problem) CancelSending(string document, bool keepTracking)
+        => CancelPending(document, keepTracking);
+
+    private static (int Cancelled, string? Problem) CancelPending(string? document, bool keepTracking)
     {
         List<Sent> sent;
-        lock (Gate) sent = Tracked.ToList();
+        lock (Gate) sent = Tracked.Where(s => document is null || s.Document == document).ToList();
         int cancelled = 0;
         string? problem = null;
         var done = new List<Sent>();
@@ -68,7 +75,7 @@ public static class PrintJobs
                     if (Delete(group.Key, job.Id)) cancelled++;
                     else { ok = false; problem ??= $"“{job.Document}” iptal edilemedi (yazıcı izin vermedi)."; }
                 }
-                if (ok) done.Add(s);
+                if (ok && !keepTracking) done.Add(s);
             }
         }
         lock (Gate) Tracked.RemoveAll(done.Contains);

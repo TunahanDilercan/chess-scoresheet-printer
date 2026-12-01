@@ -228,7 +228,7 @@ public partial class MainForm
     /// <summary>Kayıttaki turnuvada eşleştirme isteyen işlem: kullanıcıya neden yapılamadığını söyler.</summary>
     private bool BlockedForTsfEvent(string what)
     {
-        if (!IsTsfEvent) return false;
+        if (!rbOnline.Checked || !IsTsfEvent) return false;
         SetStatus($"{what}: turnuva henüz chess-results'ta yok (yalnız TSF kayıt formu var). Turnuva yayımlanınca listeden seçin.", ok: false);
         return true;
     }

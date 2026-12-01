@@ -78,7 +78,7 @@ public static class PrintRouter
     public static bool Prepare(PrintDocument doc, IWin32Window owner, Func<PrintDocument, IWin32Window, bool>? preparePaper = null,
                                PrintOptions? options = null)
     {
-        try { ApplyTarget(doc, options?.Printer); }
+        try { ApplyTarget(doc, options?.Printer, owner); }
         catch (PrinterWaitCanceledException) { return false; }   // yazıcı bağlantısını beklemekten vazgeçildi: baskı yok
         if (ShowsDialog(options))
         {
@@ -116,7 +116,7 @@ public static class PrintRouter
     /// Hedef yazıcıyı ve kopya sayısını belgeye uygular (pencere açılacaksa önceden seçili gelir). Açıkça bir yazıcı
     /// istenmişse (çoklu yazıcı) ve o yazıcı yoksa <see cref="PrinterUnavailableException"/>: baskı başka yazıcıya kaymaz.
     /// </summary>
-    public static void ApplyTarget(PrintDocument doc, string? printer = null)
+    public static void ApplyTarget(PrintDocument doc, string? printer = null, IWin32Window? owner = null)
     {
         if (!string.IsNullOrWhiteSpace(printer))
         {
@@ -127,7 +127,7 @@ public static class PrintRouter
             doc.PrinterSettings.PrinterName = Config.PrinterName;
         // Yazıcıya ilk dokunuş ağ yazıcısında dakikaya yakın sürebilir: bağlantı bitmeden pencere donmasın.
         var target = doc.PrinterSettings.PrinterName;
-        if (!PrinterWarmup.EnsureReady(target)) throw new PrinterWaitCanceledException(target);
+        if (!PrinterWarmup.EnsureReady(target, owner)) throw new PrinterWaitCanceledException(target);
         // Yazıcının kendi tercihleri (sessiz mod vb.); kağıt ve yön sonra programca ayarlanır.
         if (Config.DevModes.TryGetValue(doc.PrinterSettings.PrinterName, out var devmode))
             PrinterPreferences.Apply(doc, devmode);

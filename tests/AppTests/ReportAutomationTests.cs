@@ -499,6 +499,37 @@ public class IncidentsFormTests
     }
 
     [Fact]
+    public void ChangingBoard_ClearsPreviousSuggestion_ButPreservesManualName()
+    {
+        var cfg = new AppConfig();
+        using var form = new IncidentsForm(new IncidentsContext(7, "Deneme", new[] { "A" }, "A", 1, null,
+            (_, _, board) => Task.FromResult<(string, string)?>(board == "5" ? ("Beyaz Sporcu", "Siyah Sporcu") : null),
+            cfg, () => { }));
+        form.CreateControl();
+        form.AddRow(IncidentRecord.Penalty);
+        var grid = form.Controls.OfType<Panel>().SelectMany(p => p.Controls.OfType<DataGridView>()).Single();
+        grid.EndEdit();
+        var row = grid.Rows[0];
+        void SwapPlayer() => typeof(IncidentsForm)
+            .GetMethod("SwapPlayer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(form, new object[] { row });
+
+        row.Cells["Masa"].Value = "5";
+        Assert.Equal("Beyaz Sporcu", Assert.Single(form.Records()).Player);
+        SwapPlayer();
+        Assert.Equal("Siyah Sporcu", Assert.Single(form.Records()).Player);
+
+        row.Cells["Masa"].Value = "99";
+        SwapPlayer();
+        Assert.Equal(("99", ""), (Assert.Single(cfg.Incidents["7"]).Board, Assert.Single(cfg.Incidents["7"]).Player));
+
+        row.Cells["Sporcu"].Value = "Elle Girilen Sporcu";
+        row.Cells["Masa"].Value = "5";
+        row.Cells["Round"].Value = "";
+        Assert.Equal("Elle Girilen Sporcu", Assert.Single(cfg.Incidents["7"]).Player);
+    }
+
+    [Fact]
     public void ExistingRecords_AreLoadedBack()
     {
         var cfg = new AppConfig();

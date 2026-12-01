@@ -18,7 +18,7 @@ internal static class TunxSamples
 
     public static byte[] Build(int players, IEnumerable<(ushort W, ushort B, ushort R)> records, int rounds = 7,
                                  byte type = 0, string name = "Deneme Açık Turnuvası", uint date = 20261128, bool trailer = true,
-                                 string category = "A Kategorisi")
+                                 string category = "A Kategorisi", string chief = "", string deputy = "", string arbiters = "")
     {
         var ms = new MemoryStream();
         var w = new BinaryWriter(ms);
@@ -28,7 +28,8 @@ internal static class TunxSamples
         w.Write(new byte[0x6C - 4]);
         Str(name);
         Str(category);
-        for (int i = 2; i < 25; i++) Str("");
+        for (int i = 2; i < 25; i++)
+            Str(i switch { 3 => chief, 4 => deputy, 5 => "Deneme Salonu", 6 => arbiters, 14 => "15+5", _ => "" });
         w.Write(new byte[] { 0x95, 0xFF, 0x89, 0x44 });
         var cfg = new byte[0x60];
         BinaryPrimitives.WriteUInt16LittleEndian(cfg, (ushort)rounds);
@@ -42,7 +43,8 @@ internal static class TunxSamples
             for (int s = 0; s < 30; s++)
                 Str(s switch { 0 => $"OYUNCU{i:00}", 1 => "Deneme", 9 => "Kulüp", 10 => "TUR", _ => "" });
             var num = new byte[110];
-            BinaryPrimitives.WriteUInt16LittleEndian(num.AsSpan(0x08), (ushort)(2000 - i));
+            BinaryPrimitives.WriteUInt16LittleEndian(num.AsSpan(0x08), i == 1 ? (ushort)0 : (ushort)(2000 - i));
+            BinaryPrimitives.WriteUInt16LittleEndian(num.AsSpan(0x0A), (ushort)(1500 - i));
             w.Write(num);
         }
         w.Write(new byte[] { 0xB3, 0xFF, 0x89, 0x44 });
