@@ -15,12 +15,18 @@ namespace NotasyonOtomasyonu.AppTests;
 public sealed class PrinterWarmupTests : IDisposable
 {
     private readonly Func<string, bool> _realTouch = PrinterWarmup.Touch;
+    private const string SlowPrinter = "Yavaş Yazıcı";
     private int _touches;
 
     public PrinterWarmupTests()
     {
         PrinterWarmup.ResetForTests();
-        PrinterWarmup.Touch = p => { Interlocked.Increment(ref _touches); Thread.Sleep(1500); return true; };   // yavaş yazıcı
+        PrinterWarmup.Touch = p =>
+        {
+            if (p == SlowPrinter) Interlocked.Increment(ref _touches);
+            Thread.Sleep(1500);
+            return true;
+        };
         PrintRouter.Config = new PrintConfig();
     }
 
@@ -32,16 +38,35 @@ public sealed class PrinterWarmupTests : IDisposable
     }
 
     [Fact]
-    public void Warm_IsSharedPerPrinter_AndReportsPending()
+    public async Task Warm_IsSharedPerPrinter_AndReportsPending()
     {
-        var a = PrinterWarmup.Warm("Yavaş Yazıcı");
-        var b = PrinterWarmup.Warm("Yavaş Yazıcı");
-        Assert.Same(a, b);
-        Assert.False(PrinterWarmup.IsReady("Yavaş Yazıcı"));
-        Assert.NotNull(PrinterWarmup.Pending("Yavaş Yazıcı"));
-        Assert.True(a.Wait(5000));
-        Assert.True(PrinterWarmup.IsReady("Yavaş Yazıcı"));
-        Assert.Null(PrinterWarmup.Pending("Yavaş Yazıcı"));
+        using var entered = new ManualResetEventSlim();
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        PrinterWarmup.Touch = p =>
+        {
+            if (p == SlowPrinter)
+            {
+                Interlocked.Increment(ref _touches);
+                entered.Set();
+                finish.Task.Wait(TimeSpan.FromSeconds(10));
+            }
+            return true;
+        };
+
+        var requests = new Task<bool>[16];
+        try
+        {
+            Parallel.For(0, requests.Length, i => requests[i] = PrinterWarmup.Warm(SlowPrinter));
+            Assert.All(requests, task => Assert.Same(requests[0], task));
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.False(PrinterWarmup.IsReady(SlowPrinter));
+            Assert.NotNull(PrinterWarmup.Pending(SlowPrinter));
+        }
+        finally { finish.TrySetResult(); }
+
+        await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(PrinterWarmup.IsReady(SlowPrinter));
+        Assert.Null(PrinterWarmup.Pending(SlowPrinter));
         Assert.Equal(1, _touches);
     }
 

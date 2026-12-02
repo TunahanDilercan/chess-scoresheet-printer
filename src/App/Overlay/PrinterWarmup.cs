@@ -13,6 +13,7 @@ public static class PrinterWarmup
 {
     private sealed record Entry(Task<bool> Task, DateTime Started);
     private static readonly ConcurrentDictionary<string, Entry> Entries = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object StartGate = new();
 
     /// <summary>Yazıcıya ilk dokunuş (testlerde yavaş yazıcı taklidi için değiştirilir).</summary>
     internal static Func<string, bool> Touch = p =>
@@ -27,17 +28,24 @@ public static class PrinterWarmup
     public static Task<bool> Warm(string? printer)
     {
         if (string.IsNullOrWhiteSpace(printer)) return Task.FromResult(false);
-        return Entries.AddOrUpdate(printer, Start,
-            (p, old) => old.Task.IsCompleted && !old.Task.Result && DateTime.Now - old.Started > TimeSpan.FromSeconds(30) ? Start(p) : old).Task;
-    }
-
-    private static Entry Start(string printer)
-        => new(Task.Run(() =>
+        lock (StartGate)
         {
-            bool ok = Touch(printer);
-            try { Completed?.Invoke(printer); } catch { /* dinleyici hatası bağlantıyı bozmasın */ }
-            return ok;
-        }), DateTime.Now);
+            // AddOrUpdate can invoke its factory more than once before publishing the winning value.
+            if (Entries.TryGetValue(printer, out var old)
+                && (!old.Task.IsCompleted || old.Task.IsCompletedSuccessfully && old.Task.Result
+                    || DateTime.UtcNow - old.Started <= TimeSpan.FromSeconds(30)))
+                return old.Task;
+
+            var touch = Touch;
+            var task = Task.Run(() => touch(printer));
+            Entries[printer] = new Entry(task, DateTime.UtcNow);
+            _ = task.ContinueWith(_ =>
+            {
+                try { Completed?.Invoke(printer); } catch { /* dinleyici hatası bağlantıyı bozmasın */ }
+            }, TaskScheduler.Default);
+            return task;
+        }
+    }
 
     /// <summary>Bağlantı bitti mi (başarılı ya da değil): artık yazıcıya dokunmak pencereyi dondurmaz.</summary>
     public static bool IsReady(string? printer)
@@ -45,9 +53,12 @@ public static class PrinterWarmup
 
     /// <summary>Bağlantı ne zamandır sürüyor (bitmediyse).</summary>
     public static TimeSpan? Pending(string? printer)
-        => printer is not null && Entries.TryGetValue(printer, out var e) && !e.Task.IsCompleted ? DateTime.Now - e.Started : null;
+        => printer is not null && Entries.TryGetValue(printer, out var e) && !e.Task.IsCompleted ? DateTime.UtcNow - e.Started : null;
 
-    internal static void ResetForTests() => Entries.Clear();
+    internal static void ResetForTests()
+    {
+        lock (StartGate) Entries.Clear();
+    }
 
     /// <summary>
     /// Yazıcıya dokunmadan önce çağrılır. Bağlantı hazırsa hemen döner. Değilse: arayüz iş parçacığında iptal edilebilen

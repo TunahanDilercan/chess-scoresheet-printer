@@ -1,4 +1,4 @@
-# Notasyon Yazdırıcı 1.7.9 değişiklikleri ve doğrulama
+# Notasyon Yazdırıcı 1.7.10 değişiklikleri ve doğrulama
 
 Bu kayıt, 1.7.8’den sonraki değişiklikleri kapsar. Karşılaştırma için yayımlanan 1.7.8 sürümü esas alındı. [1.7.8 sürümü](https://github.com/TunahanDilercan/chess-scoresheet-printer/releases/tag/v1.7.8)
 
@@ -20,7 +20,7 @@ Bu kayıt, 1.7.8’den sonraki değişiklikleri kapsar. Karşılaştırma için 
 
 ## Yazdırma ve PDF
 
-- Ağ yazıcısına ilk bağlantı arka planda hazırlanır. Yazıcının bağlantısı bekleniyorsa bekleme penceresinden vazgeçilebilir. İletişim kutuları işlemi başlatan pencereye bağlı açılır.
+- Ağ yazıcısına ilk bağlantı arka planda hazırlanır. Yazıcının bağlantısı bekleniyorsa bekleme penceresinden vazgeçilebilir. İletişim kutuları işlemi başlatan pencereye bağlı açılır. Aynı yazıcıya eşzamanlı istekler tek bağlantı işini paylaşır. Bağlantının bittiği bildirimi iş tamamlanınca gönderilir.
 - Notasyon, liste ve hakem kâğıtları arka plandaki yazdırma iş parçacığından gönderilir. Uzun gönderimlerde ilerleme ve Durdur düğmesi görünür. Durdur yalnız gönderilen belgeyi hedefler. Sürücü yanıtı gecikirse bu durum pencerede gösterilir. Gönderim bittiğinde ilgili belge için yazdırma kuyruğu yeniden denetlenir.
 - Notasyon baskısı işaretli satırları kullanır. Aynı masa numarası birden çok işaretli satırda varsa uygulama baskıdan önce uyarır.
 - Ana pencerenin otomatik PDF adı kategori bilgisini içerir. Aynı anda aynı ada kayıt yapılırsa her iş ayrı bir dosya adı alır. Geçici dosyada üretilen PDF ancak işlem başarıyla tamamlanınca hedefe taşınır. PDF önizlemesi en çok altı sayfa görselini bellekte tutar.
@@ -33,11 +33,12 @@ Bu kayıt, 1.7.8’den sonraki değişiklikleri kapsar. Karşılaştırma için 
 
 ## Dağıtım
 
-- Kurulum, taşınabilir ZIP, tam ve fark paketleri ile eski güncelleyicinin kullandığı köprü ZIP’i 1.7.9 olarak hazırlanır. Paket denetimi ayar, çıktı, günlük, sporcu kartı taslağı ve yerel Swiss-Manager dosyalarının dağıtıma girmesini engeller.
+- Kurulum, taşınabilir ZIP, tam ve fark paketleri ile eski güncelleyicinin kullandığı köprü ZIP’i 1.7.10 olarak hazırlanır. Paket denetimi ayar, çıktı, günlük, sporcu kartı taslağı ve yerel Swiss-Manager dosyalarının dağıtıma girmesini engeller.
 - Yerel kaynak, bireysel İsviçre `.TUNx` dosyalarını kapsar. Berger ve takım dosyaları bu sürümde yerel kaynak olarak desteklenmez.
 
 ## Doğrulama
 
+- İlk yayın adayının GitHub testinde yazıcı bağlantısı sayısı beklenenden fazla çıktı. Eşzamanlı başlatma tekilleştirildi ve aynı yazıcıya 16 istek gönderen regresyon testi eklendi. İlk aday taslak olarak bırakıldı.
 - Release yapılandırmasında 270 çekirdek ve 712 Windows uygulama testi geçti. Yerel çıktı pencereleri, önceki çevrimiçi seçim açık kalmışken dosyadan veri alma, dosya kilidi, eşzamanlı PDF, geciken ağ yanıtı, sporcu listesi yenileme, masa seçimi ve ilk sayfadan önce bekleyen yazıcı sürücüsü senaryoları sınandı.
 - Üç mevcut turnuva dosyasında görevli alanları, başlangıç listesi ve iki güne dağılan tur programı okundu. Dosya içerikleri ve son yazma zamanları korundu. Kişisel dosya denetimi sekiz sentetik girdiyi reddetti.
 - Fiziksel yazıcı provası ve Swiss-Manager’da açık dosyaya canlı kayıt denemesi bu doğrulamanın kapsamı dışındadır.
