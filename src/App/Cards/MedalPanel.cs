@@ -67,13 +67,19 @@ public sealed class MedalPanel : UserControl
         _chkGuide.Checked = Cfg.ShowGuide;
         _numX.Value = (decimal)Math.Clamp(Cfg.OffsetX, -15, 15);
         _numY.Value = (decimal)Math.Clamp(Cfg.OffsetY, -15, 15);
-        _txtEvent.Text = MedalAwards.EventLine(ctx.EventName);
+        var defaultEvent = MedalAwards.EventLine(ctx.EventName);
+        _txtEvent.Text = Cfg.EventSource == defaultEvent && Cfg.EventText.Trim().Length > 0 ? Cfg.EventText : defaultEvent;
         _plan.SetUsed(Cfg.UsedSlots);
         FillGrid();
         _loading = false;
         Rebuild();
 
-        _txtEvent.TextChanged += (_, _) => Rebuild();
+        _txtEvent.TextChanged += (_, _) =>
+        {
+            var def = MedalAwards.EventLine(_ctx.EventName);
+            (Cfg.EventSource, Cfg.EventText) = _txtEvent.Text.Trim() == def ? ("", "") : (def, _txtEvent.Text.Trim());
+            Rebuild();
+        };
         _btnEventReset.Click += (_, _) => _txtEvent.Text = MedalAwards.EventLine(_ctx.EventName);
         _btnDirective.Click += async (_, _) => await ReadDirectiveAsync();
         _rbRing.CheckedChanged += (_, _) => { if (_rbRing.Checked) SetLayout(MedalConfig.Ring); };
@@ -240,7 +246,8 @@ public sealed class MedalPanel : UserControl
         {
             var r = RuleFor(c);
             bool girls = RegistrationCategories.IsGirls(c.Name);
-            int i = _grid.Rows.Add(r.Print, MedalAwards.CategoryLine(c.Name), r.Top.ToString(), girls ? "—" : r.Girls.ToString(), r.Extras);
+            var label = r.Label.Trim().Length > 0 ? r.Label.Trim() : MedalAwards.CategoryLine(c.Name);
+            int i = _grid.Rows.Add(r.Print, label, r.Top.ToString(), girls ? "—" : r.Girls.ToString(), r.Extras);
             var row = _grid.Rows[i];
             row.Tag = c;
             if (girls) { row.Cells["Kiz"].ReadOnly = true; row.Cells["Kiz"].ToolTipText = "Kız kategorisi: dereceler zaten kızlar arasında."; }
@@ -256,6 +263,7 @@ public sealed class MedalPanel : UserControl
             Top = int.TryParse(row.Cells["Ilk"].Value?.ToString(), out var t) ? t : 0,
             Girls = int.TryParse(row.Cells["Kiz"].Value?.ToString(), out var g) ? g : 0,
             Extras = row.Cells["Ek"].Value?.ToString()?.Trim() ?? "",
+            Label = (row.Cells["Kategori"].Value?.ToString() ?? "").Trim().ToUpper(Tr) is var l && l != MedalAwards.CategoryLine(c.Name) ? l : "",
         };
         Save();
     }
@@ -408,6 +416,7 @@ public sealed class MedalPanel : UserControl
     internal void ApplyRule(AwardRule r)
     {
         Cfg.Defaults = new MedalCategoryConfig { Top = r.Top, Girls = r.Girls, Extras = string.Join("; ", r.Extras) };
+        _grid.EndEdit();
         _loading = true;
         foreach (DataGridViewRow row in _grid.Rows)
         {
@@ -430,7 +439,12 @@ public sealed class MedalPanel : UserControl
 
     private void ShowError(Exception ex) => _lblStatus.Text = "İşlem tamamlanamadı: " + BusyStrip.Friendly(ex);
 
-    private async void Print() => await PrintAsync(Printer(), $"{_plan.Labels.Count} etiket, {_plan.SheetCount} kağıt • yalnız yazılar basılır (kılavuz basılmaz)");
+    private async void Print()
+    {
+        int tooLong = _plan.Labels.Count(l => !MedalRender.Fits(l, _view.Layout, _view.FontName));
+        await PrintAsync(Printer(), $"{_plan.Labels.Count} etiket, {_plan.SheetCount} kağıt • yalnız yazılar basılır (kılavuz basılmaz)"
+                                    + (tooLong > 0 ? $" • DİKKAT: {tooLong} etiketin yazısı halkaya sığmıyor, kısaltın" : ""));
+    }
 
     private async void PrintAlignment()
         => await PrintAsync(MedalPrinter.Alignment(Cfg.OffsetX, Cfg.OffsetY), "Hizalama sayfası: düz A4'e basın, etiket kağıdının üstüne koyup ışığa tutun");
@@ -438,17 +452,21 @@ public sealed class MedalPanel : UserControl
     private async Task PrintAsync(MedalPrinter? p, string hint)
     {
         if (p is null || FindForm() is not { } owner) return;
-        if (!PrintRouter.IsSilent && !PagedOutput.Preview(p, owner, hint)) return;
-        if (IsDisposed || PagedOutput.PreparePrint(p, owner) is not { } doc) return;
-        var ok = await _busy.RunAsync($"Yazıcıya gönderiliyor ({p.PageCount} kağıt)", "kağıt", (progress, ct) => PagedOutput.PrintAsync(p, doc, progress, ct), ShowError);
-        if (ok && !IsDisposed) _lblStatus.Text = $"{p.PageCount} kağıt yazıcıya gönderildi.";
+        try
+        {
+            if (!PrintRouter.IsSilent && !PagedOutput.Preview(p, owner, hint)) return;
+            if (IsDisposed || PagedOutput.PreparePrint(p, owner) is not { } doc) return;
+            var ok = await _busy.RunAsync($"Yazıcıya gönderiliyor ({p.PageCount} kağıt)", "kağıt", (progress, ct) => PagedOutput.PrintAsync(p, doc, progress, ct), ShowError);
+            if (ok && !IsDisposed) _lblStatus.Text = $"{p.PageCount} kağıt yazıcıya gönderildi.";
+        }
+        catch (Exception ex) when (!IsDisposed) { ShowError(ex); }
     }
 
     private async void SavePdf()
     {
         var p = Printer();
         if (p is null) return;
-        Directory.CreateDirectory(_ctx.OutputDir);
+        try { Directory.CreateDirectory(_ctx.OutputDir); } catch (Exception ex) { ShowError(ex); return; }
         string path;
         using (var dlg = new SaveFileDialog
         {

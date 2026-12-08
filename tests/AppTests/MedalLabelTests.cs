@@ -112,5 +112,11 @@ public class MedalLabelTests
         var (bx, by) = InkCentre(b);
         Assert.InRange(bx - ax, 1.35, 1.65);
         Assert.InRange(by - ay, -2.15, -1.85);
+
+        // "Orta" yerleşim (boş etiket): yazı bloğu kesimin ortasında (amblemin kaymış merkezinde değil)
+        using var c = Render(g => new MedalPrinter(plan, MedalConfig.Center, MedalRender.DefaultFont, 0, 0).DrawPage(g, 0), dpi);
+        var (cx, _) = InkCentre(c);
+        var (slotX, _) = MedalSheet.Center(0);
+        Assert.InRange(cx, slotX - 0.6, slotX + 0.6);
     }
 }

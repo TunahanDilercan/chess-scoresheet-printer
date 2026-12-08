@@ -182,6 +182,57 @@ public class CardsBoardAndMedalTests : IDisposable
     }
 
     [Fact]
+    public void MedalTab_EditedEventAndCategoryTexts_AreRemembered()
+    {
+        Sta(() =>
+        {
+            var cfg = new AppConfig();
+            using (var f = Open(cfg))
+            {
+                f.ShowMedals();
+                Application.DoEvents();
+                var panel = Medals(f);
+                Find<TextBox>(panel, t => t.AccessibleName == "Üst yaydaki turnuva adı").Text = "ISPARTA HAZIRLIK-1";
+                var grid = Find<DataGridView>(panel, g => g.AccessibleName == "Madalya kategorileri");
+                grid.Rows[0].Cells["Kategori"].Value = "12 Y";
+                var plan = Plan(panel);
+                Assert.Equal("ISPARTA HAZIRLIK-1", plan.At(0)!.Event);
+                Assert.Equal("12 Y · BİRİNCİSİ", plan.At(0)!.BottomText);
+            }
+            using (var g = Open(cfg))
+            {
+                var plan = Plan(Medals(g));
+                Assert.Equal("ISPARTA HAZIRLIK-1", plan.At(0)!.Event);
+                Assert.Equal("12 Y · BİRİNCİSİ", plan.At(0)!.BottomText);
+            }
+            // başka turnuvada elle yazılan turnuva adı kullanılmaz
+            var cats = new[] { new CategoryRef(9, "12 Yaş", false) };
+            using var other = new CardsForm(new CardsContext("Burdur Kış Satranç Turnuvası", cats, _ => Task.FromResult((4, "x")), cfg, () => { }, _dir, _dir))
+            { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000), ShowInTaskbar = false };
+            other.Show();
+            Application.DoEvents();
+            var p3 = Plan(Medals(other));
+            Assert.Equal("BURDUR KIŞ", p3.At(0)!.Event);
+            Assert.Equal("12 Y · BİRİNCİSİ", p3.At(0)!.BottomText);   // kategori kısaltması kategori adıyla hatırlanır
+        });
+    }
+
+    [Fact]
+    public async Task MedalPdf_HasOneA4PagePerSheet()
+    {
+        var plan = new MedalSheetPlan();
+        plan.SetUsed(new[] { 0, 1 });
+        plan.SetLabels(Enumerable.Range(1, 30).Select(i => new MedalLabel("E", "K" + i, "BİRİNCİSİ")).ToList());   // 22 + 8
+        var p = new MedalPrinter(plan, MedalConfig.Ring, MedalRender.DefaultFont, 0, 0);
+        Assert.Equal(2, p.PageCount);
+        var path = Path.Combine(_dir, "madalya.pdf");
+        await NotasyonOtomasyonu.App.Overlay.PagedOutput.SavePdfAsync(p, path, null, CancellationToken.None);
+        var pdf = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(path));
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(pdf, @"/Type\s*/Page[^s]").Count);
+        Assert.Matches(@"/MediaBox\s*\[\s*0\s+0\s+595(\.\d+)?\s+841(\.\d+)?|/MediaBox\s*\[\s*0\s+0\s+595(\.\d+)?\s+842", pdf);
+    }
+
+    [Fact]
     public void MedalPrint_ContainsOnlyText_AndAlignmentPageUsesOffset()
     {
         var plan = new MedalSheetPlan();

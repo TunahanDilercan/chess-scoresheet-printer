@@ -86,7 +86,8 @@ public static class MedalAwards
         if (string.IsNullOrWhiteSpace(text)) return null;
         // Cümlelere böl (satır sonları PDF'ten gelişigüzel geldiği için boşluğa çevrilir).
         var flat = Regex.Replace(text, @"\s+", " ");
-        var sentences = Regex.Split(flat, @"(?<=[.!?;:])\s+(?=[A-ZÇĞİÖŞÜ0-9(•\-])").Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+        // "1. 2. ve 3. olanlara" gibi sıra sayılarının noktasında cümle bölünmez.
+        var sentences = Regex.Split(flat, @"(?<=[.!?;:])(?<!(?:^|\s|\()\d{1,2}\.)\s+(?=[A-ZÇĞİÖŞÜ0-9(•\-])").Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
         int? top = null, girls = null;
         var extras = new List<string>();
         var evidence = new List<string>();
@@ -97,6 +98,9 @@ public static class MedalAwards
             bool used = false;
             // kız sporculardan ilk 3 / kızlarda ilk üç / bayan sporculara ilk 3
             var g = Regex.Match(f, @"\b(kiz|kizlar|kadin|kadinlar|bayan|bayanlar)\w*(\s+\w+){0,3}?\s+ilk\s+" + Num);
+            // "kız ve erkek kategorilerinde ilk 3" / "erkek ve kız sporcularda ilk 5": ayrı kız derecesi değil, genel sıra
+            if (g.Success && (g.Value.Contains("erkek") || f[..g.Index].TrimEnd().EndsWith("erkek ve") || f[..g.Index].TrimEnd().EndsWith("erkek,")))
+                g = Match.Empty;
             if (g.Success) { girls ??= ParseNum(g.Groups[3].Value); used = true; }
             // en iyi kız/kadın/bayan sporcu
             var best = Regex.Match(f, @"\ben iyi (kiz|kadin|bayan) sporcu");
@@ -112,8 +116,10 @@ public static class MedalAwards
             else
             {
                 // "1., 2. ve 3. olan sporculara" / "birinci, ikinci ve üçüncü"
-                var list = Regex.Matches(rest, @"(?<![\d.])(\d{1,2})\s*\.(?!\d)");
-                if (list.Count >= 2) { top ??= list.Max(m => int.Parse(m.Groups[1].Value)); used = true; }
+                // Yalnız 1'den başlayan ve "ve/ile" ile biten sıra listesi; program tablosundaki "1. Tur 2. Tur … Ödül
+                // Töreni" sayılmaz.
+                var list = Regex.Match(rest, @"(?<![\d.])1\s*\.\s*,?(?:\s*\d{1,2}\s*\.\s*,?)*\s*(?:ve|ile)\s+(\d{1,2})\s*\.(?!\d)");
+                if (list.Success) { top ??= int.Parse(list.Groups[1].Value); used = true; }
                 else if (Regex.IsMatch(rest, @"\bbirinci\w*.{0,20}\bikinci\w*.{0,20}\bucuncu")) { top ??= 3; used = true; }
             }
             if (used && evidence.Count < 3) evidence.Add(s.Length > 220 ? s[..220] + "…" : s);

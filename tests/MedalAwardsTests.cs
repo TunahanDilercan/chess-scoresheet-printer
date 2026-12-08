@@ -38,6 +38,10 @@ public class MedalAwardsTests
     [InlineData("Ödüller: Her yaş grubunda ilk üç dereceye giren sporculara madalya, kız sporculardan ilk 3'e ayrıca madalya verilecektir.", 3, 3, "")]
     [InlineData("Turnuvada her kategoride ilk beş sporcuya kupa ve madalya, en iyi kız sporcuya madalya verilecektir.", 5, 0, "EN İYİ KIZ SPORCU")]
     [InlineData("Dereceye giren sporculara (1., 2. ve 3.) madalya verilecektir. En iyi kadın sporcu ödüllendirilecektir.", 3, 0, "EN İYİ KADIN SPORCU")]
+    [InlineData("Kız ve erkek kategorilerinde ayrı ayrı ilk 3 sporcuya madalya verilecektir.", 3, 0, "")]
+    [InlineData("Erkek ve kız sporcularda ilk 5'e kupa verilecektir.", 5, 0, "")]
+    [InlineData("Dereceye giren sporculara 1. 2. ve 3. olanlara madalya verilecektir.", 3, 0, "")]
+    [InlineData("ÖDÜLLER: Genel klasmanda ilk 3, kız sporcularda ilk 2 sporcuya madalya verilir.", 3, 2, "")]
     public void Directive_AwardsAreRead(string text, int top, int girls, string extra)
     {
         var r = MedalAwards.FromDirective("TÜRKİYE SATRANÇ FEDERASYONU\nTurnuva Yönergesi\nKatılım ücretsizdir. " + text + " Başvurular e-posta ile yapılır.");
@@ -45,7 +49,7 @@ public class MedalAwardsTests
         Assert.Equal(top, r!.Rule.Top);
         Assert.Equal(girls, r.Rule.Girls);
         Assert.Equal(extra, string.Join(";", r.Rule.Extras));
-        Assert.Contains("madalya", r.Evidence, StringComparison.OrdinalIgnoreCase);
+        Assert.Matches("(?i)madalya|kupa", r.Evidence);
     }
 
     [Fact]
@@ -53,6 +57,9 @@ public class MedalAwardsTests
     {
         Assert.Null(MedalAwards.FromDirective("Turnuva 5 tur İsviçre sistemiyle oynanacaktır. İlk tur saat 10.00'da başlar."));
         Assert.Null(MedalAwards.FromDirective(""));
+        // program tablosundaki tur numaraları ödül sayısı değildir
+        Assert.Null(MedalAwards.FromDirective("Dereceye giren sporculara madalya verilecektir. 6. TURNUVA PROGRAMI 10.00 1. Tur 12.30 2. Tur " +
+                                              "15.00 3. Tur 17.30 4. Tur 10.00 5. Tur Son Turun Bitiminden Sonra Ödül Töreni"));
     }
 
     // ================= Kağıt geometrisi =================

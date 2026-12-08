@@ -133,8 +133,9 @@ public static class MedalRender
         g.TextRenderingHint = TextRenderingHint.AntiAlias;
         if (layout == MedalConfig.Center)
         {
-            var (ex, ey) = MedalSheet.EmblemCenter(slot);
-            DrawCenter(g, l, new PointF(Pt(ex + dxMm), Pt(ey + dyMm)), font);
+            // boş (logosuz) etiket: kesimin ortasına
+            var (cx, cy) = MedalSheet.Center(slot);
+            DrawCenter(g, l, new PointF(Pt(cx + dxMm), Pt(cy + dyMm)), font);
         }
         else
         {

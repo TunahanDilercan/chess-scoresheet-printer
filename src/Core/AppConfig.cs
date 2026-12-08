@@ -418,6 +418,8 @@ public sealed class MedalCategoryConfig
     public int Girls { get; set; }
     /// <summary>Ek ödüller, ";" ile ayrılmış ("EN İYİ KADIN SPORCU").</summary>
     public string Extras { get; set; } = "";
+    /// <summary>Etikette kategori yazısı elle değiştirildiyse (kısaltma); boş = kategori adından.</summary>
+    public string Label { get; set; } = "";
 }
 
 /// <summary>Madalya etiketi ayarları.</summary>
@@ -437,6 +439,13 @@ public sealed class MedalConfig
 
     /// <summary>Önizlemede taranmış kağıt kılavuzu gösterilsin (baskıya hiç girmez).</summary>
     public bool ShowGuide { get; set; } = true;
+
+    /// <summary>
+    /// Üst yaydaki turnuva yazısı elle değiştirildiyse: hangi turnuva adından (<see cref="EventSource"/>) üretilen
+    /// yazının yerine geçtiği. Başka turnuvada kullanılmaz.
+    /// </summary>
+    public string EventSource { get; set; } = "";
+    public string EventText { get; set; } = "";
 
     /// <summary>İlk sayfada önceden kullanılmış yuvalar (0–23).</summary>
     public List<int> UsedSlots { get; set; } = new();
