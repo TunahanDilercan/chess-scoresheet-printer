@@ -43,7 +43,7 @@ public class AppScanTests
         ("Ayarlar", "Ayarlar"),
         ("Sporcu Kartları", "Sporcu Yaka*"),
         ("Yaka Kartları", "Hakem Yaka*"),
-        ("Masa Kartları", "Kategori Masa*"),
+        ("Masa Kartları", "Masa Kartları*"),
         ("Yönerge / Tutanak", "*Yönerge*"),
         ("Hakem eşleştirme kağıtları…", "*Hakem*kağıt*"),
         ("Ceza / itiraz kayıtları…", "*Ceza*"),
@@ -93,6 +93,21 @@ public class AppScanTests
                     if (win is null) { report.AppendLine($"## {button}\n\nPencere açılmadı (beklenen başlık: {title}).\n"); geometryProblems++; continue; }
                     Thread.Sleep(3000);   // pencerenin kendi yüklemesi (chess-results) bitsin
                     (geometryProblems, axeErrors) = Scan(win.Title, win, app.ProcessId, outDir, report, (geometryProblems, axeErrors));
+                    // Sekmeli pencerede öteki sekmeler de (masa kartları → madalya etiketleri). UIA2, WinForms sekme
+                    // denetiminde yalnız seçili sekmeyi gösterdiğinden sekme TCM_SETCURFOCUS iletisiyle değiştirilir
+                    // (odak ve tıklama gerekmez; program sekme değişikliğini normal tıklamadaki gibi alır).
+                    foreach (var tc in win.FindAllDescendants(c => c.ByControlType(ControlType.Tab)))
+                    {
+                        var h = (IntPtr)tc.Properties.NativeWindowHandle.ValueOrDefault;
+                        int count = (int)WindowShot.SendMessage(h, 0x1304 /* TCM_GETITEMCOUNT */, IntPtr.Zero, IntPtr.Zero);
+                        for (int i = 1; i < count; i++)
+                        {
+                            WindowShot.SendMessage(h, 0x1330 /* TCM_SETCURFOCUS */, (IntPtr)i, IntPtr.Zero);
+                            Thread.Sleep(1500);
+                            var name = tc.FindFirstChild(c => c.ByControlType(ControlType.TabItem))?.Name ?? ("sekme " + (i + 1));
+                            (geometryProblems, axeErrors) = Scan(name + " — " + win.Title, win, app.ProcessId, outDir, report, (geometryProblems, axeErrors));
+                        }
+                    }
                 }
                 finally { try { app.Kill(); app.Dispose(); } catch { } Thread.Sleep(500); }
             }
@@ -257,6 +272,7 @@ internal static class WindowShot
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
     public struct RECT { public int L, T, R, B; }
 }

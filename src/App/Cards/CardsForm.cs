@@ -73,12 +73,12 @@ public sealed class CardsForm : AppForm
     public CardsForm(CardsContext ctx)
     {
         _ctx = ctx;
-        Text = "Kategori Masa Kartları — " + EventGrouping.BaseName(ctx.EventName);
+        Text = "Masa Kartları ve Madalya Etiketleri — " + EventGrouping.BaseName(ctx.EventName);
         Font = new Font("Segoe UI", 9.75f);
         StartPosition = FormStartPosition.CenterParent;
-        Size = new Size(1000, 800);
+        Size = new Size(1160, 860);
         this.FitToScreen(); // küçük ekranda / yüksek ölçekte taşmasın
-        MinimumSize = new Size(820, 660);
+        MinimumSize = new Size(860, 680);
         BackColor = Color.FromArgb(250, 250, 247);
 
         BuildLayout();
@@ -105,7 +105,7 @@ public sealed class CardsForm : AppForm
         _picPreview.DoubleClick += (_, _) => OpenDesigner();
         _picPreview.Cursor = Cursors.Hand;
         new ToolTip().SetToolTip(_picPreview, "Logoları yerleştirmek için çift tıklayın (kart tasarımı).");
-        FormClosing += (_, _) => _busy.Cancel();
+        FormClosing += (_, _) => { _busy.Cancel(); _medals.CancelWork(); };
         _busy.BusyChanged += busy => { _btnPrint.Enabled = _btnPdf.Enabled = !busy; _lblStatus.Visible = !busy; };
         FormClosed += (_, _) => { _gsbImg?.Dispose(); _tsfImg?.Dispose(); };
         _btnLogo.Click += (_, _) => ChooseLogo();
@@ -178,7 +178,7 @@ public sealed class CardsForm : AppForm
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Bas", HeaderText = "Bas", Width = 44 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Kategori", HeaderText = "Kartta yazacak ad", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
         _grid.Columns.Add(new DataGridViewButtonColumn { Name = "Renk", HeaderText = "Tema rengi", Width = 120, FlatStyle = FlatStyle.Flat });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Ok", HeaderText = "Ok", Width = 110 });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Ok", HeaderText = "Ok / kaynak", Width = 150 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Adet", HeaderText = "Adet", Width = 70 });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Masa", HeaderText = "Masa sayısı", Width = 100, ReadOnly = true });
         _grid.Columns["Adet"]!.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
@@ -194,6 +194,7 @@ public sealed class CardsForm : AppForm
             if (e.RowIndex < 0) return;
             var col = _grid.Columns[e.ColumnIndex].Name;
             if (col == "Adet") _countEdited.Add(e.RowIndex);
+            if (col == "Ok" && _grid.Rows[e.RowIndex].Tag is SignRow { Kind: CardKind.Board }) ApplyBoardSource();
             if (_grid.Rows[e.RowIndex].Tag is SignRow) SaveSignRow(_grid.Rows[e.RowIndex]);
             UpdateSummary();
             if (col is "Kategori" or "Ok") UpdatePreview(); // adet/masa sayısı kartın görünüşünü değiştirmez
@@ -215,7 +216,7 @@ public sealed class CardsForm : AppForm
         {
             Dock = DockStyle.Top, Height = 62, ForeColor = Color.DimGray,
             Text = "Kategori kartlarının adedi kayıtlı sporcu sayısına göre (masa = sporcu ÷ 2) önerilir; renge tıklayıp kategori rengini değiştirebilirsiniz. " +
-                   "Altta salon levhaları (siyah yazı, oklu), yasak levhası ve yazısını sizin girdiğiniz boş kart var; her biri 1 adet."
+                   "Numaralı masa kartları MASA 1'den son masaya kadar tek seferde basılır. Altta salon levhaları (ek levhalar işaretlenince basılır), yasak levhası ve boş kart var."
         };
         var tools = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Padding = new Padding(0, 0, 0, 6) };
         tools.Controls.AddRange(new Control[] { _btnAll, _btnNone });
@@ -235,10 +236,26 @@ public sealed class CardsForm : AppForm
         foreach (var b in new[] { _btnDesign, _btnLogo, _btnCrop, _btnLogoClear, _btnPdf, _btnPrint, _btnAll, _btnNone }) Style(b);
         _btnPrint.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
 
-        Controls.Add(gridPanel);
-        Controls.Add(leftHost);
-        Controls.Add(bottom);
+        // İki sekme: masa kartları/levhalar ve madalya etiketleri (aynı çıktı penceresinde, ayrı sayfa açılmaz).
+        var cardsPage = new TabPage("Masa kartları ve levhalar") { BackColor = BackColor, UseVisualStyleBackColor = false };
+        cardsPage.Controls.Add(gridPanel);
+        cardsPage.Controls.Add(leftHost);
+        cardsPage.Controls.Add(bottom);
+        _medals = new MedalPanel(_ctx);
+        var medalPage = new TabPage("Madalya etiketleri (GSB logolu yuvarlak)") { BackColor = BackColor, UseVisualStyleBackColor = false };
+        medalPage.Controls.Add(_medals);
+        _tabs.TabPages.Add(cardsPage);
+        _tabs.TabPages.Add(medalPage);
+        _tabs.Dock = DockStyle.Fill;
+        _tabs.Padding = new Point(14, 5);
+        Controls.Add(_tabs);
     }
+
+    private readonly TabControl _tabs = new() { AccessibleName = "Çıktı türü" };
+    private MedalPanel _medals = null!;
+
+    /// <summary>Madalya etiketleri sekmesini açar (ana pencereden doğrudan açmak için).</summary>
+    public void ShowMedals() => _tabs.SelectedIndex = 1;
 
     private Label Header(string text, int top) => new()
     {
@@ -292,6 +309,7 @@ public sealed class CardsForm : AppForm
     {
         if (Cfg.UpgradeSigns()) _ctx.SaveConfig();
         foreach (DataGridViewRow r in _grid.Rows) if (r.Tag is CategoryRef) { r.Cells["Ok"].Value = ""; r.Cells["Ok"].ReadOnly = true; }
+        AddBoardRow();
         int h = _grid.Rows.Add();
         var head = _grid.Rows[h];
         head.Tag = HeaderTag;
@@ -345,13 +363,87 @@ public sealed class CardsForm : AppForm
         bool print = row.Cells["Bas"].Value is true;
         int.TryParse(row.Cells["Adet"].Value?.ToString(), out var copies);
         var text = (row.Cells["Kategori"].Value?.ToString() ?? "").Trim();
-        if (t.Kind == CardKind.Ban) { Cfg.BanPrint = print; Cfg.BanCopies = copies; }
+        if (t.Kind == CardKind.Board) { Cfg.BoardPrint = print; }
+        else if (t.Kind == CardKind.Ban) { Cfg.BanPrint = print; Cfg.BanCopies = copies; }
         else
         {
             var c = t.Index >= 0 && t.Index < Cfg.Signs.Count ? Cfg.Signs[t.Index] : Cfg.Custom;
             c.Print = print; c.Copies = copies; c.Text = CardLayout.UpperTr(text); c.Arrow = ArrowKey(row.Cells["Ok"].Value);
         }
         _ctx.SaveConfig();
+    }
+
+    // ================= Numaralı masa kartları =================
+    private const string AllCategories = "Tüm kategoriler";
+    private const int MaxBoards = 500;
+    private readonly Dictionary<int, int> _boards = new();   // kategori tnr → masa sayısı (yüklendikçe)
+
+    /// <summary>Kartta yazan masa numarası: "MASA 7".</summary>
+    public static string BoardText(int n) => "MASA " + n;
+
+    private DataGridViewRow? BoardRow => _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => r.Tag is SignRow { Kind: CardKind.Board });
+
+    /// <summary>
+    /// "MASA 1 … MASA N" satırı (kategorilerin hemen altında): adet masa sayısından hesaplanır. Kaynak bütün
+    /// kategorilerin toplamı (tek salon, sürekli numara) ya da tek bir kategori olabilir; adet elle de değiştirilebilir.
+    /// </summary>
+    private void AddBoardRow()
+    {
+        int i = _grid.Rows.Add(Cfg.BoardPrint, "NUMARALI MASA KARTLARI (MASA 1 – …)", "", "", "0", "…");
+        var row = _grid.Rows[i];
+        row.Tag = new SignRow(CardKind.Board, -1);
+        row.Cells["Kategori"].ReadOnly = true;
+        row.Cells["Kategori"].ToolTipText = "Üstte turnuva afişi, altta MASA 1, MASA 2 … son masaya kadar; az katılımlı turnuvalarda masa numarası için.";
+        row.Cells["Renk"] = new DataGridViewTextBoxCell { Value = "Siyah yazı" };
+        row.Cells["Renk"].ReadOnly = true;
+        row.Cells["Renk"].Style.ForeColor = Color.DimGray;
+        var src = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton };
+        src.Items.Add(AllCategories);
+        src.Value = AllCategories;
+        row.Cells["Ok"] = src;
+        row.Cells["Ok"].ReadOnly = false;
+        row.Cells["Ok"].ToolTipText = "Masa sayısı nereden: bütün kategorilerin toplamı ya da tek kategori.";
+        row.Cells["Adet"].ToolTipText = "Basılacak masa kartı sayısı (MASA 1'den bu sayıya kadar).";
+    }
+
+    private static string SourceLabel(string name, int boards) => $"{EventGrouping.ShortCategory(name)} ({boards})";
+
+    /// <summary>Masa sayıları gelince kaynak listesi kurulur ve adet hesaplanır.</summary>
+    private void FillBoardSources()
+    {
+        if (BoardRow is not { } row || row.Cells["Ok"] is not DataGridViewComboBoxCell cell) return;
+        var keep = cell.Value as string;
+        cell.Items.Clear();
+        cell.Items.Add(AllCategories);
+        foreach (var c in _ctx.Categories)
+            if (_boards.TryGetValue(c.Tnr, out var n)) cell.Items.Add(SourceLabel(c.Name, n));
+        _fillingSources = true;
+        try { cell.Value = keep is not null && cell.Items.Contains(keep) ? keep : AllCategories; }
+        finally { _fillingSources = false; }
+        ApplyBoardSource(force: false);
+    }
+
+    private bool _fillingSources;
+
+    /// <summary>
+    /// Seçili kaynağın masa sayısı. Adet de o olur: kaynak elle seçildiyse her zaman (<paramref name="force"/>),
+    /// masa sayıları yüklenince yalnız kullanıcı adedi elle değiştirmediyse.
+    /// </summary>
+    private void ApplyBoardSource(bool force = true)
+    {
+        if (_fillingSources || BoardRow is not { } row) return;
+        var source = row.Cells["Ok"].Value as string ?? AllCategories;
+        int n = source == AllCategories
+            ? _ctx.Categories.Sum(c => _boards.GetValueOrDefault(c.Tnr))
+            : _ctx.Categories.Where(c => SourceLabel(c.Name, _boards.GetValueOrDefault(c.Tnr)) == source).Select(c => _boards.GetValueOrDefault(c.Tnr)).FirstOrDefault();
+        row.Cells["Masa"].Value = n.ToString();
+        row.Cells["Masa"].ToolTipText = source == AllCategories ? "Bütün kategorilerin masaları (tek salonda sürekli numara)" : source;
+        if (force || !_countEdited.Contains(row.Index))
+        {
+            row.Cells["Adet"].Value = Math.Min(n, MaxBoards).ToString();
+            _countEdited.Remove(row.Index);   // programın yazdığı adet "elle" sayılmasın
+        }
+        UpdateSummary();
     }
 
     /// <summary>Boş kartın yazısı girilmemişse satırda silik bir ipucu görünür.</summary>
@@ -391,6 +483,7 @@ public sealed class CardsForm : AppForm
             // Tek sporculu kategoride masa sayısı 0 olabilir. "?" sayı bulunamadığında gösterilir.
             bool local = source.StartsWith("Swiss-Manager", StringComparison.Ordinal);
             row.Cells["Masa"].Value = n > 0 || local || source.StartsWith("TSF") ? n.ToString() : "?";
+            _boards[c.Tnr] = Math.Max(0, n);
             row.Cells["Masa"].ToolTipText = source;
             if (!_countEdited.Contains(row.Index))
             {
@@ -400,17 +493,20 @@ public sealed class CardsForm : AppForm
             _countsPending--;
             UpdateSummary();
         }
+        FillBoardSources();
     }
 
     private void UpdateSummary()
     {
         var cards = Selected().ToList();
         int cats = _grid.Rows.Cast<DataGridViewRow>().Count(r => r.Tag is CategoryRef);
-        int catCards = cards.Where(c => c.Kind == CardKind.Category).Sum(c => c.Copies), signCards = cards.Where(c => c.Kind != CardKind.Category).Sum(c => c.Copies);
+        int catCards = cards.Where(c => c.Kind == CardKind.Category).Sum(c => c.Copies), boardCards = cards.Where(c => c.Kind == CardKind.Board).Sum(c => c.Copies);
+        int signCards = cards.Where(c => c.Kind is CardKind.Sign or CardKind.Ban).Sum(c => c.Copies);
         _lblStatus.Text = _countsPending > 0
             ? $"Masa sayıları hesaplanıyor… ({cats - _countsPending}/{cats})"
             : cards.Count == 0 ? "Basılacak kart seçilmedi."
-            : $"Toplam {catCards + signCards} kart (A4): {catCards} kategori kartı" + (signCards > 0 ? $" + {signCards} levha" : "");
+            : $"Toplam {catCards + boardCards + signCards} kart (A4): {catCards} kategori kartı" + (boardCards > 0 ? $" + {boardCards} masa numarası" : "")
+              + (signCards > 0 ? $" + {signCards} levha" : "");
         _btnPrint.Enabled = _btnPdf.Enabled = cards.Sum(c => c.Copies) > 0;
     }
 
@@ -419,7 +515,10 @@ public sealed class CardsForm : AppForm
         foreach (DataGridViewRow row in _grid.Rows)
         {
             if (row.Cells["Bas"].Value is not true) continue;
-            if (SpecOf(row) is { Copies: > 0 } spec) yield return spec;
+            if (SpecOf(row) is not { Copies: > 0 } spec) continue;
+            if (spec.Kind == CardKind.Board)
+                for (int n = 1; n <= spec.Copies; n++) yield return spec with { Category = BoardText(n), Copies = 1 };
+            else yield return spec;
         }
     }
 
@@ -432,6 +531,7 @@ public sealed class CardsForm : AppForm
         {
             CategoryRef when text.Length > 0 => new CardSpec(text, CardLayout.ParseColor(row.Cells["Renk"].Value?.ToString(), Color.Gray), copies),
             SignRow { Kind: CardKind.Ban } => new CardSpec(BanText, CardSigns.Ink, copies, CardKind.Ban),
+            SignRow { Kind: CardKind.Board } => new CardSpec(BoardText(1), CardSigns.Ink, Math.Min(copies, MaxBoards), CardKind.Board),
             SignRow when text.Length > 0 => new CardSpec(CardLayout.UpperTr(text), CardSigns.Ink, copies, CardKind.Sign, ArrowOf(row.Cells["Ok"].Value)),
             _ => null
         };

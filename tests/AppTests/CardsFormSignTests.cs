@@ -57,7 +57,8 @@ public class CardsFormSignTests : IDisposable
             using var f = Open(cfg, () => { });
             var grid = Find<DataGridView>(f);
             var names = grid.Rows.Cast<DataGridViewRow>().Select(r => r.Cells["Kategori"].Value?.ToString() ?? "").ToList();
-            Assert.Equal(new[] { "12 YAŞ", "14 YAŞ", "Salon levhaları", "İNCELEME MASASI", "KAYIT KONTROL", "WC", "SPORCU GİRİŞİ", "SPORCU ÇIKIŞI", "YÖNERGE", "YASAK LEVHASI", "" }, names);
+            Assert.Equal(new[] { "12 YAŞ", "14 YAŞ", "NUMARALI MASA KARTLARI (MASA 1 – …)", "Salon levhaları", "İNCELEME MASASI", "KAYIT KONTROL", "WC", "SPORCU GİRİŞİ", "SPORCU ÇIKIŞI", "YÖNERGE",
+                                 "HAKEM MASASI", "EŞLEŞTİRME / SONUÇ PANOSU", "SPORCU BEKLEME ALANI", "VELİ BEKLEME ALANI", "SESSİZ OLUNUZ", "İLK YARDIM", "YASAK LEVHASI", "" }, names);
             var sel = Selected(f);
             Assert.Equal(6, sel.Count(s => s.Kind == CardKind.Sign));
             Assert.All(sel.Where(s => s.Kind == CardKind.Sign), s => { Assert.Equal(1, s.Copies); Assert.Equal(CardArrow.Right, s.Arrow); });
@@ -115,7 +116,7 @@ public class CardsFormSignTests : IDisposable
             Assert.All(cfg.Cards.Signs, s => Assert.False(s.Print));
             Assert.False(cfg.Cards.BanPrint);
             all.PerformClick();
-            Assert.Equal(6, Selected(f).Count(s => s.Kind == CardKind.Sign));
+            Assert.Equal(12, Selected(f).Count(s => s.Kind == CardKind.Sign));   // ek levhalar da
             Assert.True(cfg.Cards.BanPrint);
         });
     }
@@ -129,12 +130,14 @@ public class CardsFormSignTests : IDisposable
             .Select(t => new SignCardConfig { Text = t }).ToList();
         cfg.Cards.SignSet = 0;
         Assert.True(cfg.Cards.UpgradeSigns());
-        Assert.Equal(new[] { "İNCELEME MASASI", "KAYIT KONTROL", "TUVALET", "SPORCU GİRİŞİ", "SPORCU ÇIKIŞI", "YÖNERGE" }, cfg.Cards.Signs.Select(s => s.Text));
-        Assert.Equal(1, cfg.Cards.Signs[^1].Copies);
+        Assert.Equal(new[] { "İNCELEME MASASI", "KAYIT KONTROL", "TUVALET", "SPORCU GİRİŞİ", "SPORCU ÇIKIŞI", "YÖNERGE" }
+                         .Concat(SignCardConfig.ExtraTexts.Select(e => e.Text)), cfg.Cards.Signs.Select(s => s.Text));
+        Assert.Equal(1, cfg.Cards.Signs[5].Copies);
+        Assert.All(cfg.Cards.Signs.Skip(6), s => Assert.False(s.Print));   // ek levhalar seçilince basılır
         // kullanıcı sonra YÖNERGE'yi silerse geri gelmez
         cfg.Cards.Signs.RemoveAt(5);
         Assert.False(cfg.Cards.UpgradeSigns());
-        Assert.Equal(5, cfg.Cards.Signs.Count);
+        Assert.Equal(11, cfg.Cards.Signs.Count);
         // yeni ayarda zaten var, iki kez eklenmez
         var fresh = new AppConfig();
         fresh.Cards.UpgradeSigns();

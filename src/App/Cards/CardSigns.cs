@@ -2,8 +2,8 @@ using System.Drawing.Drawing2D;
 
 namespace NotasyonOtomasyonu.App.Cards;
 
-/// <summary>Masa kartı türü: kategori kartı, yönlendirme levhası (yazı + ok) ya da yasak levhası.</summary>
-public enum CardKind { Category, Sign, Ban }
+/// <summary>Masa kartı türü: kategori kartı, yönlendirme levhası (yazı + ok), yasak levhası ya da numaralı masa kartı ("MASA 7").</summary>
+public enum CardKind { Category, Sign, Ban, Board }
 
 /// <summary>Yönlendirme levhasının altındaki ok.</summary>
 public enum CardArrow { None, Left, Right, Up, Down }

@@ -20,7 +20,7 @@ public partial class MainForm
     private void InitToolButtons()
     {
         _btnReport = HeaderButton("Yönerge / Tutanak", "Turnuva yönergesi, raporu veya teknik toplantı tutanağını seçili kaynaktan hazırla.", Ico.Doc);
-        _btnCards = HeaderButton("Masa Kartları", "Kategori masa kartlarını (A4 yatay, kategori renginde) bas.", Ico.TableCard);
+        _btnCards = HeaderButton("Masa Kartları", "Kategori ve numaralı masa kartları, salon levhaları; ikinci sekmede GSB logolu yuvarlak etiket kağıdına madalya etiketleri.", Ico.TableCard);
         _btnBadges = HeaderButton("Yaka Kartları", "Hakem yaka kartlarını (85×54 / 90×60 mm, A4'e dizili, kesim işaretli) bas.", Ico.Badge);
         _btnReport.Click += (_, _) => OpenReport();
         _btnCards.Click += (_, _) => OpenCards();

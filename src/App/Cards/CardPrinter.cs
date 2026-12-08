@@ -17,6 +17,7 @@ public sealed class CardPrinter : IPagedOutput, IDisposable
     private readonly bool _fullWidth;
     private readonly float _bandPt;            // tüm kartlarda ortak kategori yazısı puntosu
     private readonly float _signPt;            // levha yazılarında ortak punto
+    private readonly float _boardPt;           // masa numaralarında ortak punto ("MASA 1" … "MASA 24" aynı büyüklükte)
     private readonly CardBranding _branding;
     private Image? _logo;
     private Image? _gsb, _tsf;
@@ -35,6 +36,7 @@ public sealed class CardPrinter : IPagedOutput, IDisposable
         _layout = CardLayout.For(landscape, ImageSize(_logoPath), fullWidth, _branding, eventName, _font);
         _bandPt = CommonBandPt(_layout, _pages.Where(p => p.Kind == CardKind.Category).Select(p => p.Category), _font);
         _signPt = CommonSignPt(_layout, _pages.Where(p => p.Kind == CardKind.Sign).Select(p => p.Category), _font);
+        _boardPt = CommonBandPt(_layout, _pages.Where(p => p.Kind == CardKind.Board).Select(p => p.Category), _font);
     }
 
     /// <summary>Resmin piksel boyutu (yalnız başlığı okunur); okunamazsa null.</summary>
@@ -55,7 +57,7 @@ public sealed class CardPrinter : IPagedOutput, IDisposable
     public object PageKey(int page) => _pages[page];
     public void DrawPage(Graphics g, int page) => DrawCard(g, _pages[page]);
 
-    public string Hint => $"{PageCount} kart basılacak (önizlemede her kategoriden bir sayfa) • A4 {(_layout.Landscape ? "yatay" : "dikey")}";
+    public string Hint => $"{PageCount} kart basılacak (önizlemede her karttan bir sayfa) • A4 {(_layout.Landscape ? "yatay" : "dikey")}";
 
     /// <summary>Önizleme: her kategoriden bir sayfa (30 kartın 30 sayfasını göstermek gereksiz).</summary>
     public IPagedOutput PreviewPages => new Distinct(this);
@@ -83,7 +85,7 @@ public sealed class CardPrinter : IPagedOutput, IDisposable
             (_gsb, _tsf) = _branding.Load(1200);
             _imagesLoaded = true;
         }
-        Draw(g, _layout, card, _logo, _eventName, _font, _filled, _fullWidth, card.Kind == CardKind.Sign ? _signPt : _bandPt, _branding, _gsb, _tsf);
+        Draw(g, _layout, card, _logo, _eventName, _font, _filled, _fullWidth, card.Kind switch { CardKind.Sign => _signPt, CardKind.Board => _boardPt, _ => _bandPt }, _branding, _gsb, _tsf);
     }
 
     public void Dispose()

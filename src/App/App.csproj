@@ -39,6 +39,8 @@
     <!-- Resmi logolar: GSB ve TSF (alt yazısı silinmiş taban; il adı çalışırken çizilir). -->
     <EmbeddedResource Include="..\..\assets\logos\gsb.png" LogicalName="NotasyonOtomasyonu.App.logos.gsb.png" />
     <EmbeddedResource Include="..\..\assets\logos\tsf_base.png" LogicalName="NotasyonOtomasyonu.App.logos.tsf_base.png" />
+    <!-- Taranmış GSB logolu madalya etiketi kağıdı (120 dpi): yalnız ekranda kılavuz, baskıya girmez. -->
+    <EmbeddedResource Include="..\..\assets\medal\gsb_etiket_kagidi.jpg" LogicalName="NotasyonOtomasyonu.App.medal.gsb_etiket_kagidi.jpg" />
     <EmbeddedResource Include="..\..\assets\turnuva_sonu_raporu_sablon.docx">
       <LogicalName>NotasyonOtomasyonu.App.turnuva_sonu_raporu_sablon.docx</LogicalName>
     </EmbeddedResource>

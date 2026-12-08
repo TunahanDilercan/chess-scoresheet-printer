@@ -232,12 +232,25 @@ public sealed class SignCardConfig
     public bool Print { get; set; } = true;
 
     public static List<SignCardConfig> Defaults() =>
-        DefaultTexts.Select(t => new SignCardConfig { Text = t }).ToList();
+        DefaultTexts.Select(t => new SignCardConfig { Text = t }).Concat(Extras()).ToList();
 
     public static readonly string[] DefaultTexts = { "İNCELEME MASASI", "KAYIT KONTROL", "WC", "SPORCU GİRİŞİ", "SPORCU ÇIKIŞI", "YÖNERGE" };
 
-    /// <summary>Levha listesinin sürümü: 2 = YÖNERGE eklendi (1.7.4'te kaydedilmiş listelere bir kez eklenir).</summary>
-    public const int CurrentSet = 2;
+    /// <summary>
+    /// Seçilebilir ek salon levhaları: varsayılan olarak basılmaz, işaretlenince basılır. Masaya ya da panoya konanlar
+    /// oksuz, yön gösterenler sağ oklu.
+    /// </summary>
+    public static readonly (string Text, string Arrow)[] ExtraTexts =
+    {
+        ("HAKEM MASASI", NoArrow), ("EŞLEŞTİRME / SONUÇ PANOSU", NoArrow), ("SPORCU BEKLEME ALANI", "Right"),
+        ("VELİ BEKLEME ALANI", "Right"), ("SESSİZ OLUNUZ", NoArrow), ("İLK YARDIM", "Right"),
+    };
+
+    public static IEnumerable<SignCardConfig> Extras() =>
+        ExtraTexts.Select(e => new SignCardConfig { Text = e.Text, Arrow = e.Arrow, Print = false });
+
+    /// <summary>Levha listesinin sürümü: 2 = YÖNERGE eklendi (1.7.4), 3 = ek levhalar (hakem masası, sonuç panosu …).</summary>
+    public const int CurrentSet = 3;
 }
 
 public sealed class CardConfig
@@ -357,6 +370,9 @@ public sealed class CardConfig
         if (SignSet >= SignCardConfig.CurrentSet) return false;
         if (SignSet < 2 && !Signs.Any(s => string.Equals(s.Text, "YÖNERGE", StringComparison.OrdinalIgnoreCase)))
             Signs.Add(new SignCardConfig { Text = "YÖNERGE" });
+        if (SignSet < 3)
+            foreach (var e in SignCardConfig.Extras())
+                if (!Signs.Any(s => string.Equals(s.Text, e.Text, StringComparison.OrdinalIgnoreCase))) Signs.Add(e);
         SignSet = SignCardConfig.CurrentSet;
         return true;
     }
@@ -364,6 +380,12 @@ public sealed class CardConfig
     /// <summary>Yasak levhası (sigara, cep telefonu, elektronik cihaz, yiyecek-içecek).</summary>
     public bool BanPrint { get; set; } = true;
     public int BanCopies { get; set; } = 1;
+
+    /// <summary>Numaralı masa kartları ("MASA 1" … "MASA N"): basılsın mı. Adet masa sayısından hesaplanır.</summary>
+    public bool BoardPrint { get; set; }
+
+    /// <summary>Madalya etiketleri (hazır GSB logolu yuvarlak etiket kağıdı).</summary>
+    public MedalConfig Medals { get; set; } = new();
 
     /// <summary>Yazısı kullanıcının girdiği boş kart (listenin en altında).</summary>
     public SignCardConfig Custom { get; set; } = new() { Text = "", Arrow = SignCardConfig.NoArrow };
@@ -386,6 +408,44 @@ public sealed class CardConfig
         CategoryColors[key] = pick;
         return pick;
     }
+}
+
+/// <summary>Bir kategorinin madalya etiketi kuralı (kategori adı anahtarıyla, turnuvalar arası hatırlanır).</summary>
+public sealed class MedalCategoryConfig
+{
+    public bool Print { get; set; } = true;
+    public int Top { get; set; } = 3;
+    public int Girls { get; set; }
+    /// <summary>Ek ödüller, ";" ile ayrılmış ("EN İYİ KADIN SPORCU").</summary>
+    public string Extras { get; set; } = "";
+}
+
+/// <summary>Madalya etiketi ayarları.</summary>
+public sealed class MedalConfig
+{
+    public const string Ring = "Ring", Center = "Center";
+
+    /// <summary>"Ring": yazılar amblemin dışındaki beyaz halkada (logoya binmez); "Center": ortada satırlar (boş etiket).</summary>
+    public string Layout { get; set; } = Ring;
+
+    /// <summary>Yazı tipi (gömülü kalın fontlardan); dar "Oswald" uzun yazıyı halkaya büyük puntoyla sığdırır.</summary>
+    public string FontName { get; set; } = "Oswald";
+
+    /// <summary>Yazıcı kaydırması (mm): + sağa / aşağı. Yalnız baskıya uygulanır.</summary>
+    public double OffsetX { get; set; }
+    public double OffsetY { get; set; }
+
+    /// <summary>Önizlemede taranmış kağıt kılavuzu gösterilsin (baskıya hiç girmez).</summary>
+    public bool ShowGuide { get; set; } = true;
+
+    /// <summary>İlk sayfada önceden kullanılmış yuvalar (0–23).</summary>
+    public List<int> UsedSlots { get; set; } = new();
+
+    /// <summary>Yeni kategorilerde kullanılacak kural (son okunan yönergeden).</summary>
+    public MedalCategoryConfig Defaults { get; set; } = new();
+
+    /// <summary>Kategori adı anahtarı (<see cref="CardConfig.CategoryKey"/>) → kural.</summary>
+    public Dictionary<string, MedalCategoryConfig> Categories { get; set; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>Hakem eşleştirme kağıdı ayarları (kalıcı).</summary>
